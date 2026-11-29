@@ -304,7 +304,9 @@ void TurboGauge::Init()
                 }
             }
             CaptureState(pVeh, pFrame);
+            float speed = Util::GetVehicleSpeedRealistic(pVeh);
             data.vecGaugeData[name].pFrame = pFrame;
+            data.vecGaugeData[name].fPrevTurbo = (pVeh->m_nCurrentGear == 0) ? -speed : speed;
             data.bInitialized = true;
         }
     });
@@ -316,27 +318,36 @@ void TurboGauge::Init()
 
         VehTurboData &data = m_VehData.Get(pVeh);
         if (data.bInitialized) {
-            float speed = Util::GetVehicleSpeedRealistic(pVeh);
             float delta = CTimer::ms_fTimeStep;
+            if (delta <= 1e-4f) return;
+
+            float speed = Util::GetVehicleSpeedRealistic(pVeh);
+            float forwardSpeed = (pVeh->m_nCurrentGear == 0) ? -speed : speed;
+            float gas = std::max(0.0f, pVeh->m_fGasPedal);
 
             for (auto& e : data.vecGaugeData) {
-                float turbo = speed - e.second.fPrevTurbo;
+                if (e.second.iMaxTurbo <= 0.0f) continue;
 
-                if (pVeh->m_nCurrentGear != 0)
-                {
-                    turbo += (turbo >= 0) ? 10.0f : -10.0f;
+                float targetRotation = 0.0f;
+                if (pVeh->bEngineOn) {
+                    // Convert per-frame speed delta into frame-rate-independent acceleration (km/h per second;
+                    // CTimer::ms_fTimeStep == 1.0 corresponds to 1/50 s).
+                    float accel = (forwardSpeed - e.second.fPrevTurbo) * (50.0f / delta);
+                    // Deadband suppresses wheel-speed floating-point jitter while stationary or cruising steadily.
+                    if (std::abs(accel) < 1.5f) accel = 0.0f;
+
+                    // Combine acceleration (works for AI & SA-MP remote vehicles) with throttle load so
+                    // wide-open throttle sustains positive boost even near top speed.
+                    float boost = accel * 4.0f + (gas > 0.05f ? gas * 60.0f : 0.0f);
+                    targetRotation = (e.second.fMaxRotation / e.second.iMaxTurbo) * boost;
+                    targetRotation = ClampRotation(targetRotation, e.second.fMaxRotation);
                 }
 
-                float targetRotation = (e.second.fMaxRotation / (float)e.second.iMaxTurbo) * turbo * delta;
-                // Stop reverse gear from moving to opposite direction
-                if (pVeh->m_nCurrentGear == 0) {
-                    targetRotation = -targetRotation;
-                }
-                targetRotation = ClampRotation(targetRotation, e.second.fMaxRotation);
-                float change = (targetRotation - e.second.fCurRotation) * 0.25f * delta;
+                float factor = std::min(0.18f * delta, 1.0f);
+                float change = (targetRotation - e.second.fCurRotation) * factor;
                 FrameUtil::SetRotationY(e.second.pFrame, change);
                 e.second.fCurRotation += change;
-                e.second.fPrevTurbo = speed;
+                e.second.fPrevTurbo = forwardSpeed;
             }
         }
     });
@@ -401,7 +412,9 @@ void SpeedGauge::OnToggle(CVehicle *vehicle, bool enabled) {
 }
 
 void TurboGauge::OnToggle(CVehicle *vehicle, bool enabled) {
-    for (auto &[name, e] : m_VehData.Get(vehicle).vecGaugeData) { e.fCurRotation = 0.0f; e.fPrevTurbo = Util::GetVehicleSpeedRealistic(vehicle); }
+    float speed = Util::GetVehicleSpeedRealistic(vehicle);
+    float forwardSpeed = (vehicle->m_nCurrentGear == 0) ? -speed : speed;
+    for (auto &[name, e] : m_VehData.Get(vehicle).vecGaugeData) { e.fCurRotation = 0.0f; e.fPrevTurbo = forwardSpeed; }
 }
 
 void FixedGauge::OnToggle(CVehicle *vehicle, bool enabled) {
