@@ -12,6 +12,7 @@
 #include "features/lights/data.h"
 #include "features/lights/damage.h"
 #include <CPointLights.h>
+#include <numbers>
 
 // Test if dummy forward vector points toward vehicle center (catches backward-facing dummies from 3D models)
 static inline bool IsShadowTowardVehicle(const CMatrix &dummyMatrix, const CVector &vehicleCenter)
@@ -33,9 +34,68 @@ static inline void RotateMatrix180Z(CMatrix &mat)
 // Compare against the vehicle's up axis instead of world Z: a chassis pitched up a
 // ramp rotates every forward dummy towards the world sky, which used to make plain
 // headlights look like vertical roof markers and killed their light before liftoff.
-static inline bool IsDummyPointingUp(const CMatrix &mat, const CMatrix &vehMat)
+static inline bool IsDummyPointingUp(const RwMatrix &mat, const CMatrix &vehMat)
 {
-    return CVector::Dot(mat.up, vehMat.at) > 0.7f;
+    return (mat.up.x * vehMat.at.x + mat.up.y * vehMat.at.y + mat.up.z * vehMat.at.z) > 0.7f;
+}
+
+// Matches GTA SA CRegisteredCorona::GetPosition(): bikes always transform attached coronas by m_mLeanMatrix.
+const CMatrix &RenderUtil::GetVehicleBasisMatrix(CVehicle *pVeh)
+{
+    if (pVeh->m_nVehicleSubClass == VEHICLE_BIKE)
+    {
+        CBike *pBike = static_cast<CBike *>(pVeh);
+        bool wasCalculated = pBike->m_bLeanMatrixCalculated;
+        if (!wasCalculated)
+        {
+            pBike->CalculateLeanMatrix();
+        }
+        pBike->m_bLeanMatrixCalculated = wasCalculated;
+        return pBike->m_mLeanMatrix;
+    }
+    return pVeh->GetMatrix();
+}
+
+float RenderUtil::CalcDirectionalFactor(const CMatrix &basis, const CVector &localPos, float angleDeg, float radiusDeg, float *pOutDot)
+{
+    if (radiusDeg <= 0.0f)
+    {
+        return 0.0f;
+    }
+
+    const float rad = static_cast<float>(Util::DegToRad(angleDeg));
+    CVector lightDir = basis.up * std::cos(rad) - basis.right * std::sin(rad);
+    lightDir.Normalize();
+
+    // Use true 3D dummy-to-camera vector rather than camera heading so off-axis or
+    // elevated views behind fenders/hoods cull opposite-side coronas accurately.
+    CVector dirToCam = TheCamera.GetPosition() - (basis * localPos);
+    const float distSq = dirToCam.MagnitudeSqr();
+    if (distSq <= 1e-6f)
+    {
+        if (pOutDot) *pOutDot = 1.0f;
+        return 1.0f;
+    }
+
+    dirToCam *= 1.0f / std::sqrt(distSq);
+    const float dot = std::clamp(CVector::Dot(lightDir, dirToCam), -1.0f, 1.0f);
+    if (pOutDot) *pOutDot = dot;
+
+    if (radiusDeg >= 360.0f)
+    {
+        return 1.0f;
+    }
+    if (radiusDeg >= 179.9f && radiusDeg <= 180.1f)
+    {
+        return (dot > 0.0f) ? dot : 0.0f;
+    }
+
+    const float halfConeRad = static_cast<float>(Util::DegToRad(radiusDeg * 0.5f));
+    if (dot <= std::cos(halfConeRad))
+    {
+        return 0.0f;
+    }
+    return std::max(0.0f, std::cos((std::acos(dot) / halfConeRad) * (std::numbers::pi_v<float> * 0.5f)));
 }
 
 static bool gbLightCoronas = false;
@@ -99,10 +159,10 @@ float RenderUtil::GetLightShadowDistance()
     return gfLightShadowDistance;
 }
 
-void RenderUtil::RegisterCorona(CEntity *pEntity, int coronaID, CVector pos, CRGBA col, float size, float coronaDistMul, eCoronaType coronaType)
+void RenderUtil::RegisterCorona(CEntity *pEntity, int coronaID, CVector pos, CRGBA col, float size, float coronaDistMul, eCoronaType coronaType, float nearClip)
 {
     EnsureConfigLoaded();
-    if (!gbLightCoronas)
+    if (!gbLightCoronas || coronaType < 0 || coronaType >= CORONATYPE_NONE)
     {
         return;
     }
@@ -126,8 +186,9 @@ void RenderUtil::RegisterCorona(CEntity *pEntity, int coronaID, CVector pos, CRG
         }
     }
 
+    float effectiveNearClip = (nearClip >= 0.0f) ? nearClip : gfCoronaNearClip;
     CCoronas::RegisterCorona(coronaID, pEntity, col.r, col.g, col.b, col.a, pos,
-                             coronaSz, 350.0f, coronaType, FLARETYPE_NONE, true, false, 0, 0.0f, false, gfCoronaNearClip, 0, 255.0f, false, false);
+                             coronaSz, 350.0f, coronaType, FLARETYPE_NONE, true, false, 0, 0.0f, false, effectiveNearClip, 0, 255.0f, false, false);
 }
 
 // Vanilla reach of the headlight spotlight
@@ -242,7 +303,7 @@ void RenderUtil::RegisterHeadlightPointLight(const DummyConfig *pConfig, float r
     }
 
     const CMatrix &mat = *reinterpret_cast<const CMatrix *>(&pConfig->frame->ltm);
-    if (IsDummyPointingUp(mat, pConfig->pVeh->GetMatrix()))
+    if (IsDummyPointingUp(pConfig->frame->ltm, pConfig->pVeh->GetMatrix()))
     {
         return;
     }
@@ -291,7 +352,7 @@ void RenderUtil::RegisterPointLight(const DummyConfig *pConfig, CRGBA col, float
     }
 
     const CMatrix &mat = *reinterpret_cast<const CMatrix *>(&pConfig->frame->ltm);
-    if (IsDummyPointingUp(mat, pConfig->pVeh->GetMatrix()))
+    if (IsDummyPointingUp(pConfig->frame->ltm, pConfig->pVeh->GetMatrix()))
     {
         return;
     }
@@ -400,9 +461,9 @@ void RenderUtil::RegisterPointLight(const DummyConfig *pConfig, CRGBA col, float
     CPointLights::AddLight(lightType, plightPos, lightDir, effectiveRadius, r, g, b, 0, false, nullptr);
 }
 
-void RenderUtil::RegisterCoronaDirectional(const DummyConfig *pConfig, float angle, float radius, float szMul, bool inversed, bool skipCheck, float coronaDistMul)
+void RenderUtil::RegisterCoronaDirectional(const DummyConfig *pConfig, float angle, float radius, float szMul, bool inversed, float coronaDistMul)
 {
-    if (!pConfig || !pConfig->pVeh || !pConfig->frame)
+    if (!pConfig || !pConfig->pVeh || !pConfig->frame || radius <= 0.0f)
     {
         return;
     }
@@ -410,52 +471,63 @@ void RenderUtil::RegisterCoronaDirectional(const DummyConfig *pConfig, float ang
     float sz = pConfig->corona.size * szMul;
     CRGBA col = pConfig->corona.color;
 
-    CMatrix mat = *(CMatrix *)&pConfig->frame->ltm;
-    if (!IsDummyPointingUp(mat, pConfig->pVeh->GetMatrix()))
+    const bool needsGlassClearance = (pConfig->lightType == eMaterialType::SirenLight || pConfig->lightType == eMaterialType::StrobeLight);
+    float nearClip = needsGlassClearance ? gfCoronaNearClip : 0.15f;
+
+    const CMatrix &basis = GetVehicleBasisMatrix(pConfig->pVeh);
+
+    float targetAngle = angle;
+    bool hasCanonicalAngle = true;
+    const eMaterialType lt = pConfig->lightType;
+    if (lt == eMaterialType::HeadLightLeft || lt == eMaterialType::HeadLightRight
+        || lt == eMaterialType::HighBeamLeft || lt == eMaterialType::HighBeamRight
+        || lt == eMaterialType::FogLightLeft || lt == eMaterialType::FogLightRight)
+        targetAngle = 0.0f;
+    else if (lt == eMaterialType::TailLightLeft || lt == eMaterialType::TailLightRight
+          || lt == eMaterialType::BrakeLightLeft || lt == eMaterialType::BrakeLightRight
+          || lt == eMaterialType::ReverseLightLeft || lt == eMaterialType::ReverseLightRight
+          || lt == eMaterialType::STTLightLeft || lt == eMaterialType::STTLightRight
+          || lt == eMaterialType::NABrakeLightLeft || lt == eMaterialType::NABrakeLightRight)
+        targetAngle = 180.0f;
+    else if (lt == eMaterialType::SideLightLeft)
+        targetAngle = 90.0f;
+    else if (lt == eMaterialType::SideLightRight)
+        targetAngle = 270.0f;
+    else
+        hasCanonicalAngle = false;
+
+    if (!hasCanonicalAngle && inversed)
     {
-        float targetAngle = angle;
-        if (pConfig->lightType == eMaterialType::HeadLightLeft || pConfig->lightType == eMaterialType::HeadLightRight
-            || pConfig->lightType == eMaterialType::HighBeamLeft || pConfig->lightType == eMaterialType::HighBeamRight
-            || pConfig->lightType == eMaterialType::IndicatorLightLeftFront || pConfig->lightType == eMaterialType::IndicatorLightRightFront
-            || pConfig->lightType == eMaterialType::FogLightLeft || pConfig->lightType == eMaterialType::FogLightRight)
-            targetAngle = 0.0f;
-        else if (pConfig->lightType == eMaterialType::TailLightLeft || pConfig->lightType == eMaterialType::TailLightRight
-              || pConfig->lightType == eMaterialType::BrakeLightLeft || pConfig->lightType == eMaterialType::BrakeLightRight
-              || pConfig->lightType == eMaterialType::ReverseLightLeft || pConfig->lightType == eMaterialType::ReverseLightRight
-              || pConfig->lightType == eMaterialType::STTLightLeft || pConfig->lightType == eMaterialType::STTLightRight
-              || pConfig->lightType == eMaterialType::IndicatorLightLeftRear || pConfig->lightType == eMaterialType::IndicatorLightRightRear
-              || pConfig->lightType == eMaterialType::NABrakeLightLeft || pConfig->lightType == eMaterialType::NABrakeLightRight)
-            targetAngle = 180.0f;
-        else if (pConfig->lightType == eMaterialType::SideLightLeft || pConfig->lightType == eMaterialType::IndicatorLightLeftMiddle)
-            targetAngle = 90.0f;
-        else if (pConfig->lightType == eMaterialType::SideLightRight || pConfig->lightType == eMaterialType::IndicatorLightRightMiddle)
-            targetAngle = 270.0f;
+        targetAngle += 180.0f;
+    }
 
-        if (inversed)
-        {
-            targetAngle += 180.0f;
-        }
-
-        float vehicleAngle = Util::NormalizeAngle(static_cast<float>(Util::RadToDeg(pConfig->pVeh->GetHeading())));
-        float cameraAngle = Util::NormalizeAngle(static_cast<float>(Util::RadToDeg(TheCamera.GetHeading())));
-        float dummyAngle = Util::NormalizeAngle(vehicleAngle + targetAngle);
-        float diffAngle = Util::NormalizeAngle(cameraAngle - dummyAngle);
-        float cutoff = (radius / 2.0f);
-        float angleFromCenter = std::fabs(diffAngle - 180.0f);
-
-        if (angleFromCenter >= cutoff)
+    // Only skip directional culling for upward-facing beacons/sirens; Y-up exported standard car lights still face their canonical side.
+    if (hasCanonicalAngle || !IsDummyPointingUp(pConfig->frame->ltm, basis))
+    {
+        float dot = 1.0f;
+        const float angleMul = CalcDirectionalFactor(basis, pConfig->position, targetAngle, radius, &dot);
+        if (angleMul <= 0.0f)
         {
             return;
         }
 
-        // Smooth cosine falloff from 1.0 at center facing camera to 0.0 at cutoff edge
-        float normAngle = (angleFromCenter / cutoff) * 1.57079632679f; // PI / 2
-        float angleMul = std::cos(normAngle);
         col.a = static_cast<unsigned char>(col.a * angleMul);
+        if (col.a == 0)
+        {
+            return;
+        }
+
+        // Scale Z-pull toward the camera with viewing alignment so oblique-angle coronas
+        // stay tight enough to be occluded naturally by adjacent fenders and grilles.
+        if (radius < 360.0f)
+        {
+            const float facing = std::max(0.0f, dot);
+            nearClip = needsGlassClearance ? (0.15f + 0.30f * facing) : (0.04f + 0.21f * facing);
+        }
     }
 
     float distMul = coronaDistMul;
-    if (distMul < 0.0f && pConfig) {
+    if (distMul < 0.0f) {
         if (pConfig->lightType == eMaterialType::HeadLightLeft || pConfig->lightType == eMaterialType::HeadLightRight || pConfig->lightType == eMaterialType::HighBeamLeft || pConfig->lightType == eMaterialType::HighBeamRight) {
             distMul = gfHeadLightCoronaDistanceMul;
         } else if (pConfig->lightType == eMaterialType::TailLightLeft || pConfig->lightType == eMaterialType::TailLightRight ||
@@ -466,7 +538,7 @@ void RenderUtil::RegisterCoronaDirectional(const DummyConfig *pConfig, float ang
             distMul = gfTailLightCoronaDistanceMul;
         }
     }
-    RegisterCorona(pConfig->pVeh, reinterpret_cast<int32_t>(pConfig), pConfig->position, col, sz, distMul, pConfig->corona.textureType);
+    RegisterCorona(pConfig->pVeh, reinterpret_cast<int32_t>(pConfig), pConfig->position, col, sz, distMul, pConfig->corona.textureType, nearClip);
 }
 
 // Shadow opacity is resolved here so the per light type INI keys are respected. The dummy's
@@ -524,7 +596,7 @@ void RenderUtil::RegisterShadowDirectional(const DummyConfig *pConfig, const std
     }
 
     const CMatrix &ltmMat = *reinterpret_cast<const CMatrix *>(&pConfig->frame->ltm);
-    if (IsDummyPointingUp(ltmMat, pConfig->pVeh->GetMatrix()))
+    if (IsDummyPointingUp(pConfig->frame->ltm, pConfig->pVeh->GetMatrix()))
     {
         return;
     }

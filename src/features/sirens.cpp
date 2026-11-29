@@ -724,6 +724,7 @@ void Sirens::RegisterDummy(CVehicle *vehicle, RwFrame *frame, const std::string_
         DummyConfig config;
         config.pVeh = vehicle;
         config.frame = frame;
+        config.lightType = eMaterialType::SirenLight;
         data.Dummies[id].push_back(new VehicleDummy(config));
     }
 }
@@ -1257,28 +1258,21 @@ void Sirens::Init()
 
 			float sirenMatFactor = mat.second->InertiaMultiplier;
 			if (mat.second->Type == eLightingMode::Rotator && mat.second->Rotator) {
-				float vehicleAngle = Util::NormalizeAngle(static_cast<float>(Util::RadToDeg(vehicle->GetHeading())));
-				float cameraAngle = Util::NormalizeAngle(static_cast<float>(Util::RadToDeg(TheCamera.GetHeading())));
 				float rotAngle = CalculateRotatorAngle(mat.second, time);
-				float cutoff = (mat.second->Radius / 2.0f);
 				float maxAngleMul = 0.0f;
+				const CMatrix &basis = RenderUtil::GetVehicleBasisMatrix(vehicle);
 
-				auto calcAngleMul = [&](float baseAngle) {
+				auto calcAngleMul = [&](float baseAngle, const CVector &localPos) {
 					float dummyAngle = Util::NormalizeAngle(baseAngle + mat.second->Shadow.AngleOffset + rotAngle);
-					float diffAngle = Util::NormalizeAngle(cameraAngle - (vehicleAngle + dummyAngle));
-					float angleFromCenter = std::fabs(diffAngle - 180.0f);
-					if (angleFromCenter < cutoff) {
-						float normAngle = (angleFromCenter / cutoff) * 1.57079632679f;
-						maxAngleMul = std::max(maxAngleMul, std::cos(normAngle));
-					}
+					maxAngleMul = std::max(maxAngleMul, RenderUtil::CalcDirectionalFactor(basis, localPos, dummyAngle, mat.second->Radius));
 				};
 
 				if (!data.Dummies[mat.first].empty()) {
 					for (auto& dummy : data.Dummies[mat.first]) {
-						if (dummy) calcAngleMul(dummy->Get().rotation.angle);
+						if (dummy) calcAngleMul(dummy->Get().rotation.angle, dummy->Get().position);
 					}
 				} else {
-					calcAngleMul(0.0f);
+					calcAngleMul(0.0f, CVector(0.0f, 0.0f, 0.0f));
 				}
 				sirenMatFactor *= maxAngleMul;
 			}
@@ -1412,7 +1406,7 @@ void Sirens::EnableDummy(int id, VehicleDummy *dummy, CVehicle *vehicle, Vehicle
 		}
 		if (LightsConfig::Get().bSirenCoronas)
 		{
-			RenderUtil::RegisterCoronaDirectional(pDummyConfig, dummyAngle, material->Radius, 1.0f, material->Type == eLightingMode::Inversed, false, LightsConfig::Get().fSirenCoronaDistanceMul);
+			RenderUtil::RegisterCoronaDirectional(pDummyConfig, dummyAngle, material->Radius, 1.0f, material->Type == eLightingMode::Inversed, LightsConfig::Get().fSirenCoronaDistanceMul);
 		}
 	}
 	else
