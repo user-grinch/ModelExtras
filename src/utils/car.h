@@ -26,6 +26,7 @@ public:
     static bool IsDoorDamaged(CVehicle *pVeh, eDoors door);
     static void InitDoorDamageState(CVehicle *pVeh, RwFrame *pFrame, eDoors doorID, DoorDamageState &state);
     static void SyncDoorDamageVisibility(CVehicle *pVeh, RwFrame *pFrame, eDoors doorID, DoorDamageState &state);
+    static void InitDoorWindowHooks();
     static bool IsLightDamaged(CVehicle *pVeh, eLights light);
     static bool IsPanelDamaged(CVehicle *pVeh, ePanels panel);
     static bool IsFrameDamaged(CVehicle *pVeh, RwFrame *frame);

@@ -31,6 +31,7 @@ void SlideDoor::UpdateDoorGroup(CVehicle *pVeh, std::vector<SlideDoorConfig> &co
 
 void SlideDoor::Init()
 {
+    CarUtil::InitDoorWindowHooks();
     ModelInfoMgr::RegisterDummy([](CVehicle *pVeh, RwFrame *pFrame, const std::string_view nodeName)
     {
         bool isLF = nodeName.starts_with("dvan_l") || nodeName.starts_with("dmbus_l") || nodeName.starts_with("x_sd_lf");

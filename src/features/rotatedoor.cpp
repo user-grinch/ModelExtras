@@ -39,6 +39,7 @@ void RotateDoor::UpdateDoorGroup(CVehicle* pVeh, std::vector<RotateDoorConfig>& 
 
 void RotateDoor::Init()
 {
+    CarUtil::InitDoorWindowHooks();
     ModelInfoMgr::RegisterDummy([](CVehicle* pVeh, RwFrame* pFrame, const std::string_view name)
     {
         if (!name.starts_with("x_rd_")) return;

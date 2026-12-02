@@ -8,10 +8,13 @@
 #include "util.h"
 #include <CModelInfo.h>
 #include <CVehicleModelInfo.h>
+#include <CClumpModelInfo.h>
 #include <CColModel.h>
 #include <CBike.h>
 #include <CAutomobile.h>
 #include <CVisibilityPlugins.h>
+#include <array>
+#include <span>
 #include <cmath>
 #include <algorithm>
 
@@ -140,12 +143,107 @@ bool CarUtil::IsDoorDamaged(CVehicle *pVeh, eDoors door) {
     return pAutoMobile->m_damageManager.GetDoorStatus(door);
 }
 
+static constexpr uint32_t GetDoorComponentFlags(eDoors doorID) noexcept {
+    switch (doorID) {
+        case eDoors::DOOR_FRONT_RIGHT: return 0x0000D052u;
+        case eDoors::DOOR_REAR_RIGHT:  return 0x0000B152u;
+        case eDoors::DOOR_FRONT_LEFT:  return 0x0000D032u;
+        case eDoors::DOOR_REAR_LEFT:   return 0x0000B132u;
+        case eDoors::BONNET:           return 0x00000002u;
+        case eDoors::BOOT:             return 0x00008102u;
+        default:                       return 0u;
+    }
+}
+
+static void ApplyDoorComponentFlags(CVehicleModelInfo *pInfo, RwFrame *pFrame, uint32_t flags) {
+    if (!pInfo || !pFrame || flags == 0) return;
+
+    pInfo->SetVehicleComponentFlags(pFrame, flags);
+    for (RwFrame *child = pFrame->child; child; child = child->next) {
+        ApplyDoorComponentFlags(pInfo, child, flags);
+    }
+}
+
+static constexpr std::array<std::string_view, 4> kFrontRightDoorPrefixes = { "x_rd_rf", "x_sd_rf", "dvan_r", "dmbus_r" };
+static constexpr std::array<std::string_view, 2> kRearRightDoorPrefixes  = { "x_rd_rr", "x_sd_rr" };
+static constexpr std::array<std::string_view, 4> kFrontLeftDoorPrefixes  = { "x_rd_lf", "x_sd_lf", "dvan_l", "dmbus_l" };
+static constexpr std::array<std::string_view, 2> kRearLeftDoorPrefixes   = { "x_rd_lr", "x_sd_lr" };
+
+static constexpr std::span<const std::string_view> GetAnimatedDoorPrefixes(unsigned char componentId) noexcept {
+    switch (componentId) {
+        case eCarNodes::CAR_DOOR_RF: return kFrontRightDoorPrefixes;
+        case eCarNodes::CAR_DOOR_RR: return kRearRightDoorPrefixes;
+        case eCarNodes::CAR_DOOR_LF: return kFrontLeftDoorPrefixes;
+        case eCarNodes::CAR_DOOR_LR: return kRearLeftDoorPrefixes;
+        default:                     return {};
+    }
+}
+
+static constexpr uintptr_t ATOMIC_DONT_RENDER_ALPHA_FLAG = 0x1000u;
+
+static void ApplyWindowFlagRecursive(RwFrame *pFrame, RwObject *(*cb)(RwObject *, void *)) {
+    if (!pFrame) return;
+
+    RwFrameForAllObjects(pFrame, cb, reinterpret_cast<void *>(ATOMIC_DONT_RENDER_ALPHA_FLAG));
+    for (RwFrame *child = pFrame->child; child; child = child->next) {
+        ApplyWindowFlagRecursive(child, cb);
+    }
+}
+
+static void SyncAnimatedDoorWindows(RwFrame *pFrame, std::span<const std::string_view> prefixes, RwObject *(*cb)(RwObject *, void *)) {
+    if (!pFrame) return;
+
+    const std::string_view name = GetSafeFrameNodeName(pFrame);
+    for (const std::string_view prefix : prefixes) {
+        if (name.starts_with(prefix)) {
+            ApplyWindowFlagRecursive(pFrame, cb);
+            return;
+        }
+    }
+
+    for (RwFrame *child = pFrame->child; child; child = child->next) {
+        SyncAnimatedDoorWindows(child, prefixes, cb);
+    }
+}
+
+static void UpdateDoorWindowFlag(CVehicle *pVeh, unsigned char componentId, RwObject *(*cb)(RwObject *, void *)) {
+    if (!pVeh || !pVeh->m_pRwClump) return;
+
+    if (RwFrame *nativeFrame = CClumpModelInfo::GetFrameFromId(pVeh->m_pRwClump, componentId)) {
+        RwFrameForAllObjects(nativeFrame, cb, reinterpret_cast<void *>(ATOMIC_DONT_RENDER_ALPHA_FLAG));
+    }
+
+    if (const auto prefixes = GetAnimatedDoorPrefixes(componentId); !prefixes.empty()) {
+        SyncAnimatedDoorWindows(RpClumpGetFrame(pVeh->m_pRwClump), prefixes, cb);
+    }
+}
+
+static void __fastcall hkSetWindowOpenFlag(CVehicle *pVeh, void *, unsigned char componentId) {
+    UpdateDoorWindowFlag(pVeh, componentId, CVehicleModelInfo::SetAtomicFlagCB);
+}
+
+static void __fastcall hkClearWindowOpenFlag(CVehicle *pVeh, void *, unsigned char componentId) {
+    UpdateDoorWindowFlag(pVeh, componentId, CVehicleModelInfo::ClearAtomicFlagCB);
+}
+
+void CarUtil::InitDoorWindowHooks() {
+    static bool s_initialized = false;
+    if (s_initialized) return;
+    s_initialized = true;
+
+    Events::initGameEvent += []() {
+        // Native CVehicle::SetWindowOpenFlag / ClearWindowOpenFlag only toggle ATOMIC_DONT_RENDER_ALPHA
+        // on CClumpModelInfo::GetFrameFromId (empty vanilla door dummies on x_rd_*/x_sd_* models).
+        injector::MakeJMP(0x6D3080, hkSetWindowOpenFlag, true);
+        injector::MakeJMP(0x6D30B0, hkClearWindowOpenFlag, true);
+    };
+}
+
 void CarUtil::InitDoorDamageState(CVehicle *pVeh, RwFrame *pFrame, eDoors doorID, DoorDamageState &state) {
     state = {};
     if (!pVeh || !pFrame) return;
 
     ScanDoorDamageFlags(pFrame, state);
-    if (!state.hasOk || !state.hasDam) return;
 
     if (pVeh->m_nVehicleSubClass != VEHICLE_AUTOMOBILE &&
         pVeh->m_nVehicleSubClass != VEHICLE_MTRUCK &&
@@ -157,9 +255,13 @@ void CarUtil::InitDoorDamageState(CVehicle *pVeh, RwFrame *pFrame, eDoors doorID
     int nodeIdx = GetCarNodeIndexForDoor(doorID);
     if (nodeIdx < 0) return;
 
-    // Moving _ok/_dam out of native door dummies prevents PreprocessHierarchy from marking the door damageable.
     if (auto *pInfo = static_cast<CVehicleModelInfo *>(GetSafeModelInfo(pVeh->m_nModelIndex))) {
-        if (pInfo->m_pVehicleStruct) {
+        // Native PreprocessHierarchy only tags components inside vanilla door_*_dummy nodes,
+        // leaving animated x_rd_*/x_sd_* doors without alpha-sorting flags (causing Z-order loss behind windows).
+        ApplyDoorComponentFlags(pInfo, pFrame, GetDoorComponentFlags(doorID));
+
+        // Moving _ok/_dam out of native door dummies prevents PreprocessHierarchy from marking the door damageable.
+        if (state.hasOk && state.hasDam && pInfo->m_pVehicleStruct) {
             pInfo->m_pVehicleStruct->m_nMaskComponentsDamagable |= (1u << nodeIdx);
         }
     }
