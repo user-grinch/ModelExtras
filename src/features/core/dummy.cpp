@@ -391,23 +391,6 @@ void VehicleDummy::Update() {
     data.position.y = basis.up.x * offset.x + basis.up.y * offset.y + basis.up.z * offset.z;
     data.position.z = basis.at.x * offset.x + basis.at.y * offset.y + basis.at.z * offset.z;
 
-    // Protection against buggy DFF models where child dummies are exported with root-space coordinates
-    // (causing RenderWare hierarchy translation to double-offset the position far beyond the vehicle body)
-    bool wasDoubleOffset = false;
-    CVehicleModelInfo *pInfo = static_cast<CVehicleModelInfo *>(GetSafeModelInfo(data.pVeh->m_nModelIndex));
-    if (pInfo && pInfo->m_pColModel)
-    {
-        const auto &box = pInfo->m_pColModel->m_boundBox;
-        const float MARGIN = 0.5f;
-        if (data.position.y > box.m_vecMax.y + MARGIN || data.position.y < box.m_vecMin.y - MARGIN
-            || data.position.x > box.m_vecMax.x + MARGIN || data.position.x < box.m_vecMin.x - MARGIN
-            || data.position.z > box.m_vecMax.z + MARGIN || data.position.z < box.m_vecMin.z - MARGIN)
-        {
-            data.position = data.frame->modelling.pos;
-            wasDoubleOffset = true;
-        }
-    }
-
     if (data.mirroredX)
     {
         // Simple X negation fails on swinging chassis (or animated parent) hierarchies because
@@ -415,7 +398,7 @@ void VehicleDummy::Update() {
         // Transforming the mirrored static offset through the parent's world matrix applies
         // the swing rotation to the correct local origin.
         RwFrame *parent = RwFrameGetParent(data.frame);
-        if (parent && !wasDoubleOffset)
+        if (parent)
         {
             CVector mirroredStatic = data.frame->modelling.pos;
             mirroredStatic.x = -mirroredStatic.x;
