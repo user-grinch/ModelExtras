@@ -4,9 +4,7 @@
 #include "utils/audiomgr.h"
 #include "enums/vehdummy.h"
 #include "ModelExtrasAPI.h"
-#include <extensions/ScriptCommands.h>
-#include <CTheScripts.h>
-#include <FxSystem_c.h>
+#include <FxManager_c.h>
 #include <CGeneral.h>
 #include <CAutomobile.h>
 #include <CBike.h>
@@ -17,7 +15,6 @@ namespace
 {
 std::vector<int> s_ValidModels;
 bool s_bOnlySelected = true;
-bool s_bDisabledByConflict = false;
 
 inline float GetThrottle(CVehicle *pVeh)
 {
@@ -32,58 +29,86 @@ inline float GetThrottle(CVehicle *pVeh)
     return std::abs(pVeh->m_fGasPedal);
 }
 
-inline CVector WorldToObjectSpace(CVehicle *pVeh, const CVector &worldPos)
+inline CVector WorldDirToLocal(const RwMatrix &mat, const CVector &vec)
 {
-    CVector diff = worldPos - pVeh->GetPosition();
-    const CMatrix &mat = pVeh->GetMatrix();
     return CVector(
-        diff.x * mat.GetRight().x + diff.y * mat.GetRight().y + diff.z * mat.GetRight().z,
-        diff.x * mat.GetForward().x + diff.y * mat.GetForward().y + diff.z * mat.GetForward().z,
-        diff.x * mat.GetUp().x + diff.y * mat.GetUp().y + diff.z * mat.GetUp().z
+        vec.x * mat.right.x + vec.y * mat.right.y + vec.z * mat.right.z,
+        vec.x * mat.up.x    + vec.y * mat.up.y    + vec.z * mat.up.z,
+        vec.x * mat.at.x    + vec.y * mat.at.y    + vec.z * mat.at.z
     );
 }
 
-inline FxSystem_c *GetScriptFxSystem(int fxHandle)
+inline RwMatrix BuildExhaustMatrix(const CVector &localPos, CVector localDir, CVector refAt)
 {
-    if (fxHandle <= 0) return nullptr;
-    int index = fxHandle & 0xFFFF;
-    int uniqueId = (fxHandle >> 16) & 0xFFFF;
-    if (index >= 0 && index < 32 && CTheScripts::ScriptEffectSystemArray)
+    RwMatrix mat{};
+    RwMatrixSetIdentity(&mat);
+
+    if (localDir.MagnitudeSqr() < 1e-6f)
     {
-        auto &slot = CTheScripts::ScriptEffectSystemArray[index];
-        if (slot.bUsed && slot.wUniqueID == uniqueId)
-        {
-            return static_cast<FxSystem_c *>(slot.m_pFxSystem);
-        }
+        localDir = CVector(0.0f, -1.0f, 0.0f);
     }
-    return nullptr;
+    else
+    {
+        localDir.Normalize();
+    }
+
+    // Build right = normalize(up x refAt) using a fallback reference when nearly collinear
+    CVector rightVec = CVector::Cross(localDir, refAt);
+    if (rightVec.MagnitudeSqr() < 1e-6f)
+    {
+        CVector fallbackRef = (std::abs(localDir.z) < 0.9f) ? CVector(0.0f, 0.0f, 1.0f) : CVector(1.0f, 0.0f, 0.0f);
+        rightVec = CVector::Cross(localDir, fallbackRef);
+    }
+    rightVec.Normalize();
+    CVector atVec = CVector::Cross(rightVec, localDir);
+
+    mat.right = { rightVec.x, rightVec.y, rightVec.z };
+    mat.up    = { localDir.x, localDir.y, localDir.z };
+    mat.at    = { atVec.x,    atVec.y,    atVec.z };
+    mat.pos   = { localPos.x, localPos.y, localPos.z };
+    RwMatrixUpdate(&mat);
+    return mat;
 }
 }
 
 void BackFireEffect::BackFireSingle(CVehicle *pVeh, bool bPlaySound, bool bHighIntensity)
 {
-    if (s_bDisabledByConflict || !pVeh || !pVeh->m_pRwClump || !CBaseFeature::IsEnabled(eFeatureMatrix::BackfireEffect)) return;
+    if (!pVeh || !pVeh->m_pRwClump || !CBaseFeature::IsEnabled(eFeatureMatrix::BackfireEffect)) return;
 
-    std::vector<CVector> exhaustOffsets;
+    RwFrame *pRootFrame = RpClumpGetFrame(pVeh->m_pRwClump);
+    RwMatrix *pVehMat = pRootFrame ? RwFrameGetLTM(pRootFrame) : nullptr;
+    if (!pVehMat) return;
+
+    std::vector<RwMatrix> exhaustMatrices;
     CVector soundPos(0.0f, -2.0f, 0.0f);
 
     size_t customCount = ME_GetExhaustCount(pVeh);
     if (customCount > 0)
     {
         CVector soundAccum(0.0f, 0.0f, 0.0f);
+        size_t validCount = 0;
         for (size_t i = 0; i < customCount; i++)
         {
             const ME_ExhaustInfo &info = ME_GetExhaustData(pVeh, static_cast<int>(i));
             if (info.pFrame)
             {
-                CVector localPos = WorldToObjectSpace(pVeh, info.pFrame->ltm.pos);
-                exhaustOffsets.push_back(localPos);
+                RwMatrix *pDummyLtm = RwFrameGetLTM(info.pFrame);
+                if (!pDummyLtm) continue;
+
+                CVector diff(pDummyLtm->pos.x - pVehMat->pos.x, pDummyLtm->pos.y - pVehMat->pos.y, pDummyLtm->pos.z - pVehMat->pos.z);
+                CVector localPos = WorldDirToLocal(*pVehMat, diff);
+                // x_exhaust dummy +up already points outward along the exhaust exit direction (gunflash emits along +Y)
+                CVector localDir = WorldDirToLocal(*pVehMat, CVector(pDummyLtm->up.x, pDummyLtm->up.y, pDummyLtm->up.z));
+                CVector localAt  = WorldDirToLocal(*pVehMat, CVector(pDummyLtm->at.x, pDummyLtm->at.y, pDummyLtm->at.z));
+
+                exhaustMatrices.push_back(BuildExhaustMatrix(localPos, localDir, localAt));
                 soundAccum += localPos;
+                validCount++;
             }
         }
-        if (!exhaustOffsets.empty())
+        if (validCount > 0)
         {
-            soundPos = soundAccum / static_cast<float>(exhaustOffsets.size());
+            soundPos = soundAccum / static_cast<float>(validCount);
         }
     }
     else
@@ -91,6 +116,8 @@ void BackFireEffect::BackFireSingle(CVehicle *pVeh, bool bPlaySound, bool bHighI
         CVehicleModelInfo *pInfo = static_cast<CVehicleModelInfo *>(GetSafeModelInfo(pVeh->m_nModelIndex));
         if (pInfo && pInfo->m_pVehicleStruct)
         {
+            const CVector defaultDir(0.0f, -1.0f, 0.0f);
+            const CVector defaultAt(0.0f, 0.0f, 1.0f);
             CVector dummyPos = pInfo->m_pVehicleStruct->m_avDummyPos[eVehicleDummies::EXHAUST];
             bool isDouble = false;
             int extra0 = pVeh->m_anExtras[0];
@@ -113,16 +140,16 @@ void BackFireEffect::BackFireSingle(CVehicle *pVeh, bool bPlaySound, bool bHighI
             if (pVeh->m_nModelIndex == MODEL_NRG500 && (extra0 == 0 || extra0 == 1))
             {
                 CVector secDummyPos = pInfo->m_pVehicleStruct->m_avDummyPos[eVehicleDummies::EXHAUST_SECONDARY];
-                exhaustOffsets.push_back(dummyPos);
-                exhaustOffsets.push_back(secDummyPos);
+                exhaustMatrices.push_back(BuildExhaustMatrix(dummyPos, defaultDir, defaultAt));
+                exhaustMatrices.push_back(BuildExhaustMatrix(secDummyPos, defaultDir, defaultAt));
                 soundPos = (dummyPos + secDummyPos) * 0.5f;
             }
             else
             {
-                exhaustOffsets.push_back(dummyPos);
+                exhaustMatrices.push_back(BuildExhaustMatrix(dummyPos, defaultDir, defaultAt));
                 if (isDouble)
                 {
-                    exhaustOffsets.push_back(CVector(-dummyPos.x, dummyPos.y, dummyPos.z));
+                    exhaustMatrices.push_back(BuildExhaustMatrix(CVector(-dummyPos.x, dummyPos.y, dummyPos.z), defaultDir, defaultAt));
                     soundPos = CVector(0.0f, dummyPos.y, dummyPos.z);
                 }
                 else
@@ -133,22 +160,22 @@ void BackFireEffect::BackFireSingle(CVehicle *pVeh, bool bPlaySound, bool bHighI
         }
     }
 
-    if (exhaustOffsets.empty()) return;
+    if (exhaustMatrices.empty()) return;
 
-    for (const auto &offset : exhaustOffsets)
+    // Use pRootFrame->modelling (synced by CWorld::Process before g_fx.Update) instead of
+    // ltm which stays 1 frame behind, and avoid SetLocalParticles(true) because GTA SA does
+    // not transform particle velocity in local mode for velocity-aligned gunflash sprites.
+    RwMatrix *pParentMat = (pVeh->m_nVehicleSubClass == VEHICLE_BOAT) ? pVehMat : &pRootFrame->modelling;
+
+    for (RwMatrix &localMat : exhaustMatrices)
     {
-        int fxHandle = 0;
-        plugin::scripting::CallCommandById(COMMAND_CREATE_FX_SYSTEM_ON_CAR_WITH_DIRECTION,
-            "gunflash", pVeh, offset.x, offset.y, offset.z, 0.0f, -25.0f, 0.0f, 1, &fxHandle);
-        if (fxHandle)
+        FxSystem_c *pFx = g_fxMan.CreateFxSystem(const_cast<char *>("gunflash"), &localMat, pParentMat, true);
+        if (pFx)
         {
-            if (FxSystem_c *pFx = GetScriptFxSystem(fxHandle))
-            {
-                pFx->SetRateMult(bHighIntensity
-                    ? CGeneral::GetRandomNumberInRange(0.70f, 0.90f)
-                    : CGeneral::GetRandomNumberInRange(0.20f, 0.35f));
-            }
-            plugin::scripting::CallCommandById(COMMAND_PLAY_AND_KILL_FX_SYSTEM, fxHandle);
+            pFx->SetRateMult(bHighIntensity
+                ? CGeneral::GetRandomNumberInRange(0.70f, 0.90f)
+                : CGeneral::GetRandomNumberInRange(0.20f, 0.35f));
+            pFx->PlayAndKill();
         }
     }
 
@@ -163,7 +190,7 @@ void BackFireEffect::BackFireSingle(CVehicle *pVeh, bool bPlaySound, bool bHighI
 
 void BackFireEffect::BackFireMulti(CVehicle *pVeh, bool bPlaySound, bool bHighIntensity)
 {
-    if (s_bDisabledByConflict || !pVeh || !pVeh->m_pRwClump || !CBaseFeature::IsEnabled(eFeatureMatrix::BackfireEffect)) return;
+    if (!pVeh || !pVeh->m_pRwClump || !CBaseFeature::IsEnabled(eFeatureMatrix::BackfireEffect)) return;
 
     BackFireSingle(pVeh, bPlaySound, bHighIntensity);
 
@@ -173,19 +200,9 @@ void BackFireEffect::BackFireMulti(CVehicle *pVeh, bool bPlaySound, bool bHighIn
     data.prevTimer = CTimer::m_snTimeInMilliseconds + static_cast<uint32_t>(CGeneral::GetRandomNumberInRange(20, 300));
 }
 
-bool BackFireEffect::IsDisabledByConflict()
-{
-    return s_bDisabledByConflict;
-}
-
 void BackFireEffect::ReloadConfig()
 {
     CVehFeature::ReloadConfig();
-    s_bDisabledByConflict = GetModuleHandleA("VehFuncs.asi") && GetModuleHandleA("Soundize (Junior_Djjr).asi");
-    if (s_bDisabledByConflict)
-    {
-        LOG(INFO) << "[Backfire] VehFuncs and Soundize detected; disabling ModelExtras backfire to prevent conflicts.";
-    }
     s_bOnlySelected = gConfig.ReadBoolean("FEATURES", "BackfireEffect_OnlySelected", true);
     std::string line = gConfig.ReadString("TABLE", "BackFireEffect_VehicleModels", "");
     s_ValidModels.clear();
@@ -225,7 +242,7 @@ void BackFireEffect::Init()
 // Dynamic vehicle backfire simulation processing
 void BackFireEffect::Process(CVehicle *pVeh)
 {
-    if (s_bDisabledByConflict || !pVeh || !pVeh->m_pRwClump || !CBaseFeature::IsEnabled(eFeatureMatrix::BackfireEffect)) return;
+    if (!pVeh || !pVeh->m_pRwClump || !CBaseFeature::IsEnabled(eFeatureMatrix::BackfireEffect)) return;
 
     if (!pVeh->GetIsOnScreen() || pVeh->bEngineBroken || !pVeh->bEngineOn || pVeh->bIsRCVehicle || !pVeh->m_pDriver)
     {
