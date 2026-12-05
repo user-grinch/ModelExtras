@@ -288,12 +288,10 @@ private:
     static inline std::map<int, VehicleSirenData *> modelData;
 
     using hkUsesSirenFunc = bool(CVehicle*);
-    using hkRegisterCoronaFunc = void(unsigned int&, CEntity *&, unsigned char&, unsigned char&, unsigned char&, unsigned char&, const CVector&, float&, float&, eCoronaType&, eCoronaFlareType&, bool&, bool&, int&, float&, bool&, float&, unsigned char&, float&, bool&, bool&);
-    using hkAddPointLightsFunc = void(unsigned char&, CVector&, CVector&, float&, float&, float&, float&, unsigned char&, bool&, CEntity*&);
     
     static bool hkUsesSiren(std::function<hkUsesSirenFunc> originalCall, CVehicle* ptr);
     static void __cdecl hkRegisterCorona(unsigned int id, CEntity *attachTo, unsigned char red, unsigned char green, unsigned char blue, unsigned char alpha, CVector const &posn, float radius, float farClip, eCoronaType coronaType, eCoronaFlareType flaretype, bool enableReflection, bool checkObstacles, int _param_not_used, float angle, bool longDistance, float nearClip, unsigned char fadeState, float fadeSpeed, bool onlyFromBelow, bool reflectionDelay);
-    static void hkAddPointLights(std::function<hkAddPointLightsFunc> originalCall, uint8_t& type, CVector& position, CVector& direction, float& range, float& red, float& green, float& blue, uint8_t& fogEffect, bool& bCastsShadowFromPlayerCarAndPed, CEntity*& castingEntity);
+    static void __cdecl hkAddPointLights(unsigned char lightType, CVector point, CVector direction, float radius, float red, float green, float blue, unsigned char fogType, bool generateExtraShadows, CEntity *entityAffected);
     static void __fastcall hkUsesSirenAudio(CAEVehicleAudioEntity* pThis, void* edx, bool* pbSiren, bool* pbAlarm, class cVehicleParams* pParams);
     static void __fastcall hkServiceHornOrSiren(CAEVehicleAudioEntity* pThis, void* edx, bool bHorn, bool bSiren, bool bAlarm, class cVehicleParams* pParams);
 

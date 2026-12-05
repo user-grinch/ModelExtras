@@ -373,50 +373,13 @@ float CarUtil::GetVehiclePitch(CVehicle *pVeh) {
         return 0.0f;
     }
 
-    CVector forward = pVeh->m_matrix->at;
+    CVector forward = pVeh->m_matrix->up;
     forward.Normalize();
 
-    float pitchRad = asinf(forward.y);
+    float pitchRad = std::asin(std::clamp(forward.z, -1.0f, 1.0f));
     return pitchRad * 57.2957795f;
 }
 
 bool CarUtil::IsVehicleDoingWheelie(CVehicle *pVeh) {
     return pVeh && pVeh->m_nVehicleSubClass == VEHICLE_BIKE && CarUtil::GetVehiclePitch(pVeh) > 45.0f;
-}
-
-static float mx1, my1, mz1;
-static float mx2, my2, mz2;
-
-CVector CarUtil::UpdateRelativeToBoundingBox(CVehicle *pVeh, eDummyPos dummyPos, CVector shdwPos, CVector up, CVector right) {
-    CVehicleModelInfo* pInfo = (CVehicleModelInfo*)GetSafeModelInfo(pVeh->m_nModelIndex);
-    if (!pInfo || !pInfo->m_pColModel) return shdwPos;
-    CVector min = pInfo->m_pColModel->m_boundBox.m_vecMin + CVector(mx1, my1, mz1);
-    CVector max = pInfo->m_pColModel->m_boundBox.m_vecMax + CVector(mx2, my2, mz2);
-
-    shdwPos += (min + max) * 0.5f;
-    CVector corner1 = shdwPos + up + right;
-    CVector corner2 = shdwPos + up - right;
-    CVector corner3 = shdwPos - up + right;
-    CVector corner4 = shdwPos - up - right;
-
-    CVector minVec;
-    minVec.x = std::min({ corner1.x, corner2.x, corner3.x, corner4.x });
-    minVec.y = std::min({ corner1.y, corner2.y, corner3.y, corner4.y });
-    minVec.z = std::min({ corner1.z, corner2.z, corner3.z, corner4.z });
-
-    CVector maxVec;
-    maxVec.x = std::max({ corner1.x, corner2.x, corner3.x, corner4.x });
-    maxVec.y = std::max({ corner1.y, corner2.y, corner3.y, corner4.y });
-    maxVec.z = std::max({ corner1.z, corner2.z, corner3.z, corner4.z });
-
-    if (dummyPos == eDummyPos::Front) {
-        minVec.y = std::max(minVec.y, max.y);
-    }
-    else if (dummyPos == eDummyPos::Rear) {
-        maxVec.y = std::min(maxVec.y, min.y);
-    } 
-
-    shdwPos = (maxVec + minVec) * 0.5f;
-    shdwPos -= (min + max) * 0.5f;
-    return shdwPos;
 }

@@ -68,8 +68,6 @@ bool Sirens::hkUsesSiren(std::function<hkUsesSirenFunc> originalCall, CVehicle* 
 	return originalCall(ptr);
 }
 
-static ThiscallEvent<AddressList<0x6AAB71, H_CALL>, PRIORITY_BEFORE, ArgPickN<CVehicle*, 0>, void(CVehicle*)> Automobile__PreRenderEvent;
-static CVehicle *pCurrentVeh = nullptr;
 static uint32_t g_nSirenKey = VK_L;
 
 void Sirens::ReloadConfig()
@@ -98,21 +96,16 @@ void Sirens::Reload(CVehicle *pVeh)
 	DataMgr::Reload(model);
 }
 
-void Sirens::hkAddPointLights(
-	std::function<hkAddPointLightsFunc> originalCall, 
-    uint8_t& type, 
-    CVector& position, 
-    CVector& direction, 
-    float& range, 
-    float& red, float& green, float& blue, 
-    uint8_t& fogEffect, 
-    bool& bCastsShadowFromPlayerCarAndPed, 
-    CEntity*& castingEntity
-)
+void __cdecl Sirens::hkAddPointLights(unsigned char lightType, CVector point, CVector direction, float radius, float red, float green, float blue, unsigned char fogType, bool generateExtraShadows, CEntity *entityAffected)
 {
-    if (pCurrentVeh && modelData.contains(pCurrentVeh->m_nModelIndex)) {
-		return;
-	}
+    // Both CAutomobile::PreRender (0x6AB80F) and CBike::PreRender (0x6BD641) keep CVehicle* this in esi.
+    CVehicle *vehicle = nullptr;
+    __asm mov vehicle, esi
+
+    if (m_bEnabled && vehicle && modelData.contains(vehicle->m_nModelIndex))
+    {
+        return;
+    }
 
     // SkyGfx renders the vanilla siren point light bright enough that it tints the
     // vehicle and whatever is beside it. Adapted models already skip it above.
@@ -122,7 +115,7 @@ void Sirens::hkAddPointLights(
         return;
     }
 
-    originalCall(type, position, direction, range, red, green, blue, fogEffect, bCastsShadowFromPlayerCarAndPed, castingEntity);
+    CPointLights::AddLight(lightType, point, direction, radius, red, green, blue, fogType, generateExtraShadows, entityAffected);
 }
 
 static std::optional<CRGBA> ParseSirenColorHelper(nlohmann::json val)
@@ -828,12 +821,6 @@ void Sirens::Init()
 
 	ReloadConfig();
 
-	Events::vehicleDtorEvent += [](CVehicle *vehicle) {
-		if (pCurrentVeh == vehicle) {
-			pCurrentVeh = nullptr;
-		}
-	};
-
 	ModelInfoMgr::RegisterMaterial([](CVehicle *pVeh, RpMaterial *pMat)
 								   {
 		if (!m_bEnabled) {
@@ -1286,13 +1273,6 @@ void Sirens::Init()
 	using hkUsesSirenHook = injector::function_hooker_thiscall<injector::scoped_call, 0x6D8492, hkUsesSirenFunc>;
 	injector::make_static_hook<hkUsesSirenHook>(hkUsesSiren);
 
-	Automobile__PreRenderEvent += [](CVehicle* pVeh) {
-		pCurrentVeh = pVeh; // Captured for hkAddPointLights()
-	};
-
-	using hkAddPointLightsHook = injector::function_hooker<injector::scoped_call, 0x6AB80F, hkAddPointLightsFunc>;
-	injector::make_static_hook<hkAddPointLightsHook>(hkAddPointLights);
-
 	Events::initGameEvent += []
 	{
 		injector::MakeCALL((void *)0x5002E7, hkUsesSirenAudio, true);
@@ -1302,6 +1282,8 @@ void Sirens::Init()
 		injector::MakeCALL((void *)0x6ABC69, hkRegisterCorona, true);
 		injector::MakeCALL((void *)0x6BD4DD, hkRegisterCorona, true);
 		injector::MakeCALL((void *)0x6BD531, hkRegisterCorona, true);
+		injector::MakeCALL((void *)0x6AB80F, hkAddPointLights, true);
+		injector::MakeCALL((void *)0x6BD641, hkAddPointLights, true);
 	};
 
 
@@ -1445,7 +1427,7 @@ void Sirens::ProcessPointLights(CVehicle *pVeh)
 		return;
 	}
 
-	pVeh->UpdateRwFrame();
+	CarUtil::SyncRwFrame(pVeh);
 
 	if (modelData.contains(pVeh->m_nModelIndex))
 	{

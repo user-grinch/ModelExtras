@@ -12,6 +12,7 @@
 #include "ModelExtrasAPI.h"
 #include "enums/vehdummy.h"
 #include "utils/meevents.h"
+#include "utils/car.h"
 #include <CPointLights.h>
 #include <rwcore.h>
 #include <rwplcore.h>
@@ -206,7 +207,7 @@ void ExhaustFx::ProcessPointLights(CVehicle *pVeh)
         return;
     }
 
-    pVeh->UpdateRwFrame();
+    CarUtil::SyncRwFrame(pVeh);
 
     float nitroScale = std::clamp(pVeh->m_fGasPedal, 0.5f, 1.0f);
     const float radius = 0.70f * nitroScale;

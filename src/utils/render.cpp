@@ -14,12 +14,26 @@
 #include <CPointLights.h>
 #include <numbers>
 
-// Test if dummy forward vector points toward vehicle center (catches backward-facing dummies from 3D models)
-static inline bool IsShadowTowardVehicle(const CMatrix &dummyMatrix, const CVector &vehicleCenter)
+static inline bool IsRearLightType(eMaterialType type)
 {
-    CVector toVehicle = vehicleCenter - dummyMatrix.pos;
-    // Dot product sign in 2D determines direction alignment without needing vector normalization
-    return (dummyMatrix.up.x * toVehicle.x + dummyMatrix.up.y * toVehicle.y) > 0.0f;
+    switch (type)
+    {
+    case eMaterialType::TailLightLeft:
+    case eMaterialType::TailLightRight:
+    case eMaterialType::BrakeLightLeft:
+    case eMaterialType::BrakeLightRight:
+    case eMaterialType::ReverseLightLeft:
+    case eMaterialType::ReverseLightRight:
+    case eMaterialType::STTLightLeft:
+    case eMaterialType::STTLightRight:
+    case eMaterialType::NABrakeLightLeft:
+    case eMaterialType::NABrakeLightRight:
+    case eMaterialType::IndicatorLightLeftRear:
+    case eMaterialType::IndicatorLightRightRear:
+        return true;
+    default:
+        return false;
+    }
 }
 
 static inline void RotateMatrix180Z(CMatrix &mat)
@@ -295,7 +309,7 @@ void RenderUtil::RegisterHeadlightPointLight(const DummyConfig *pConfig, float r
         return;
     }
 
-    bool isLeft = (pConfig->lightType == eMaterialType::HeadLightLeft || pConfig->lightType == eMaterialType::HighBeamLeft || pConfig->position.x < 0.0f);
+    bool isLeft = (pConfig->lightType == eMaterialType::HeadLightLeft || pConfig->lightType == eMaterialType::HighBeamLeft);
     eMaterialType checkType = isLeft ? eMaterialType::HeadLightLeft : eMaterialType::HeadLightRight;
     if (IsLightTypeDamaged(pConfig->pVeh, checkType))
     {
@@ -317,7 +331,7 @@ void RenderUtil::RegisterHeadlightPointLight(const DummyConfig *pConfig, float r
         CVector::Dot(mat.up, vehMat.at)
     );
     if (pConfig->mirroredX) localDir.x = -localDir.x;
-    if (localDir.Magnitude() < 0.1f || localDir.y <= 0.0f) {
+    if (localDir.MagnitudeSqr() < 1e-4f) {
         localDir = CVector(0.0f, 1.0f, -0.10f);
     }
     localDir.Normalize();
@@ -352,98 +366,101 @@ void RenderUtil::RegisterPointLight(const DummyConfig *pConfig, CRGBA col, float
     }
 
     const CMatrix &mat = *reinterpret_cast<const CMatrix *>(&pConfig->frame->ltm);
-    if (IsDummyPointingUp(pConfig->frame->ltm, pConfig->pVeh->GetMatrix()))
+    const CMatrix &vehMat = pConfig->pVeh->GetMatrix();
+    if (isSpotlight && IsDummyPointingUp(pConfig->frame->ltm, vehMat))
     {
         return;
     }
 
     CVector lightPos = GetDummyWorldPosition(pConfig);
-    const CMatrix &vehMat = pConfig->pVeh->GetMatrix();
+    CVector plightPos = lightPos;
+    CVector lightDir(0.0f, 0.0f, 0.0f);
 
-    // Extract dummy forward vector directly in vehicle space (respecting modder's 3D rotation)
-    CVector localDir(
-        CVector::Dot(mat.up, vehMat.right),
-        CVector::Dot(mat.up, vehMat.up),
-        CVector::Dot(mat.up, vehMat.at)
-    );
-
-    if (pConfig->mirroredX)
+    if (isSpotlight)
     {
-        localDir.x = -localDir.x;
-    }
+        // Extract dummy forward vector directly in vehicle space (respecting modder's 3D rotation)
+        CVector localDir(
+            CVector::Dot(mat.up, vehMat.right),
+            CVector::Dot(mat.up, vehMat.up),
+            CVector::Dot(mat.up, vehMat.at)
+        );
 
-    bool isExplicitRearType = (pConfig->lightType == eMaterialType::TailLightLeft || pConfig->lightType == eMaterialType::TailLightRight ||
-                               pConfig->lightType == eMaterialType::BrakeLightLeft || pConfig->lightType == eMaterialType::BrakeLightRight ||
-                               pConfig->lightType == eMaterialType::ReverseLightLeft || pConfig->lightType == eMaterialType::ReverseLightRight ||
-                               pConfig->lightType == eMaterialType::STTLightLeft || pConfig->lightType == eMaterialType::STTLightRight ||
-                               pConfig->lightType == eMaterialType::NABrakeLightLeft || pConfig->lightType == eMaterialType::NABrakeLightRight ||
-                               pConfig->lightType == eMaterialType::IndicatorLightLeftRear || pConfig->lightType == eMaterialType::IndicatorLightRightRear);
-
-    // If modder did not rotate the dummy (localDir is default +Y forward) but placed it at the rear:
-    if (isExplicitRearType || (pConfig->position.y < -0.3f && localDir.y > 0.7f && std::abs(localDir.x) < 0.3f))
-    {
-        localDir.y = -std::abs(localDir.y);
-    }
-
-    if (pConfig->lightType == eMaterialType::SideLightLeft || pConfig->lightType == eMaterialType::IndicatorLightLeftMiddle)
-    {
-        localDir.x = -1.0f;
-    }
-    else if (pConfig->lightType == eMaterialType::SideLightRight || pConfig->lightType == eMaterialType::IndicatorLightRightMiddle)
-    {
-        localDir.x = 1.0f;
-    }
-
-    // Apply a slight downward pitch (-0.2f) so the spotlight cone cleanly hits the ground/surroundings
-    if (localDir.z > -0.2f)
-    {
-        localDir.z = -0.2f;
-    }
-
-    localDir.Normalize();
-    CVector lightDir = vehMat.right * localDir.x + vehMat.up * localDir.y + vehMat.at * localDir.z;
-    lightDir.Normalize();
-
-    float pushDist = 0.5f;
-    if (gbProperShadersDetected)
-    {
-        pushDist = 0.05f;
-    }
-    else
-    {
-        switch (pConfig->lightType)
+        if (pConfig->mirroredX)
         {
-        case eMaterialType::FogLightLeft:
-        case eMaterialType::FogLightRight:
-            pushDist = 0.65f;
-            break;
-        case eMaterialType::ReverseLightLeft:
-        case eMaterialType::ReverseLightRight:
-            pushDist = 0.55f;
-            break;
-        case eMaterialType::IndicatorLightLeftFront:
-        case eMaterialType::IndicatorLightRightFront:
-        case eMaterialType::IndicatorLightLeftRear:
-        case eMaterialType::IndicatorLightRightRear:
-        case eMaterialType::IndicatorLightLeftMiddle:
-        case eMaterialType::IndicatorLightRightMiddle:
-            pushDist = 0.4f;
-            break;
-        case eMaterialType::SideLightLeft:
-        case eMaterialType::SideLightRight:
-        case eMaterialType::AllDayLight:
-        case eMaterialType::DayLight:
-        case eMaterialType::NightLight:
-            pushDist = 0.25f;
-            break;
-        default:
-            pushDist = 0.5f;
-            break;
+            localDir.x = -localDir.x;
         }
-    }
 
-    float effectivePushDist = (pushDist * LightsConfig::Get().fPointLightOffsetMul) + pConfig->pointlight.distance;
-    CVector plightPos = lightPos + lightDir * effectivePushDist;
+        // Keep vanilla taillights (exported +Y forward) and unrotated IVF rear dummies pointing backward
+        if (IsRearLightType(pConfig->lightType))
+        {
+            localDir.y = -std::abs(localDir.y);
+        }
+
+        // Keep unrotated IVF/AVS side dummies pointing outward without overriding custom angles
+        if ((pConfig->lightType == eMaterialType::SideLightLeft || pConfig->lightType == eMaterialType::IndicatorLightLeftMiddle) &&
+            std::abs(localDir.x) < 0.3f && localDir.y > 0.7f)
+        {
+            localDir.x = -1.0f;
+            localDir.y = 0.0f;
+        }
+        else if ((pConfig->lightType == eMaterialType::SideLightRight || pConfig->lightType == eMaterialType::IndicatorLightRightMiddle) &&
+                 std::abs(localDir.x) < 0.3f && localDir.y > 0.7f)
+        {
+            localDir.x = 1.0f;
+            localDir.y = 0.0f;
+        }
+
+        // Apply a slight downward pitch (-0.2f) so the spotlight cone cleanly hits the ground/surroundings
+        if (localDir.z > -0.2f)
+        {
+            localDir.z = -0.2f;
+        }
+
+        localDir.Normalize();
+        lightDir = vehMat.right * localDir.x + vehMat.up * localDir.y + vehMat.at * localDir.z;
+        lightDir.Normalize();
+
+        float pushDist = 0.5f;
+        if (gbProperShadersDetected)
+        {
+            pushDist = 0.05f;
+        }
+        else
+        {
+            switch (pConfig->lightType)
+            {
+            case eMaterialType::FogLightLeft:
+            case eMaterialType::FogLightRight:
+                pushDist = 0.65f;
+                break;
+            case eMaterialType::ReverseLightLeft:
+            case eMaterialType::ReverseLightRight:
+                pushDist = 0.55f;
+                break;
+            case eMaterialType::IndicatorLightLeftFront:
+            case eMaterialType::IndicatorLightRightFront:
+            case eMaterialType::IndicatorLightLeftRear:
+            case eMaterialType::IndicatorLightRightRear:
+            case eMaterialType::IndicatorLightLeftMiddle:
+            case eMaterialType::IndicatorLightRightMiddle:
+                pushDist = 0.4f;
+                break;
+            case eMaterialType::SideLightLeft:
+            case eMaterialType::SideLightRight:
+            case eMaterialType::AllDayLight:
+            case eMaterialType::DayLight:
+            case eMaterialType::NightLight:
+                pushDist = 0.25f;
+                break;
+            default:
+                pushDist = 0.5f;
+                break;
+            }
+        }
+
+        float effectivePushDist = (pushDist * LightsConfig::Get().fPointLightOffsetMul) + pConfig->pointlight.distance;
+        plightPos += lightDir * effectivePushDist;
+    }
 
     constexpr float INV_255 = 1.0f / 255.0f;
     float intensity = pConfig->pointlight.intensity * LightsConfig::Get().fPointLightIntensity;
@@ -496,7 +513,7 @@ void RenderUtil::RegisterCoronaDirectional(const DummyConfig *pConfig, float ang
     else
         hasCanonicalAngle = false;
 
-    if (!hasCanonicalAngle && inversed)
+    if (inversed)
     {
         targetAngle += 180.0f;
     }
@@ -602,7 +619,8 @@ void RenderUtil::RegisterShadowDirectional(const DummyConfig *pConfig, const std
     }
 
     CMatrix mat = ltmMat;
-    if (pConfig->shadow.rotationChecks && IsShadowTowardVehicle(ltmMat, pConfig->pVeh->GetPosition()))
+    const CMatrix &vehMat = pConfig->pVeh->GetMatrix();
+    if (pConfig->shadow.rotationChecks && IsRearLightType(pConfig->lightType) && CVector::Dot(ltmMat.up, vehMat.up) > 0.0f)
     {
         RotateMatrix180Z(mat);
     }

@@ -60,7 +60,10 @@ void DRLLightComponent::ProcessPointLights(CVehicle* pVeh, VehLightData& data) {
         if (!LightManager::IsDummyAvailable(data, type) || !data.bLightStates[type]) return;
         for (auto& dummy : data.dummies[type]) {
             dummy->Update();
-            RenderUtil::RegisterPointLight(&dummy->Get(), dummy->Get().corona.color, 0.85f, true);
+            const auto& c = dummy->GetRef();
+            const bool isSpotlight = (c.corona.lightingType != eLightingMode::NonDirectional);
+            const float radius = isSpotlight ? 1.5f : 3.0f;
+            RenderUtil::RegisterPointLight(&dummy->Get(), c.corona.color, radius, isSpotlight);
         }
     };
 

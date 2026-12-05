@@ -196,14 +196,9 @@ static bool RenderDummyElements(CVehicle* pVeh, VehLightData& data, eMaterialTyp
         }
         LightManager::EnableDummy((int)pVeh + 42 + id++, &dummy, pVeh, szMul, factor);
 
-        // Skip front shadows on bike wheelie
-        if (c.dummyPos == eDummyPos::Front && Util::IsVehicleDoingWheelie(pVeh)) {
-            continue;
-        }
-
         if (c.shadow.render && factor > 0.01f) {
             std::string tex = c.shadow.texture.empty() ? texture : c.shadow.texture;
-            if ((type == eMaterialType::HeadLightLeft || type == eMaterialType::HeadLightRight) && data.fHighBeamFactor > 0.3f) {
+            if (c.shadow.texture.empty() && (type == eMaterialType::HeadLightLeft || type == eMaterialType::HeadLightRight) && data.fHighBeamFactor > 0.3f) {
                 tex = "headlight_long";
             }
             if (!tex.empty()) {
@@ -457,7 +452,7 @@ bool LightManager::IsIndicatorOn(CVehicle* pVeh) {
 }
 
 void LightManager::ProcessPointLights(CVehicle *pVeh) {
-    if (!LightsConfig::Get().gbLightPointLights || !ModelInfoMgr::IsReady(pVeh) || pVeh->m_fHealth <= 0.0f || pVeh->m_nVehicleSubClass == VEHICLE_BMX || pVeh->m_nVehicleSubClass == VEHICLE_BOAT || pVeh->m_nVehicleSubClass == VEHICLE_TRAILER) {
+    if (!LightsConfig::Get().gbLightPointLights || !ModelInfoMgr::IsReady(pVeh) || pVeh->m_fHealth <= 0.0f || pVeh->m_nVehicleSubClass == VEHICLE_BMX || pVeh->m_nVehicleSubClass == VEHICLE_TRAILER) {
         return;
     }
 
@@ -476,7 +471,7 @@ void LightManager::ProcessPointLights(CVehicle *pVeh) {
         }
     }
 
-    pVeh->UpdateRwFrame();
+    CarUtil::SyncRwFrame(pVeh);
 
     for (const auto& comp : m_Components) {
         comp->ProcessPointLights(pVeh, data);

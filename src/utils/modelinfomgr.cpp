@@ -21,6 +21,7 @@
 #include "utils/meevents.h"
 #include "utils/texmgr.h"
 #include "utils/mathutil.h"
+#include "utils/car.h"
 
 using namespace plugin;
 
@@ -233,7 +234,7 @@ void ModelInfoMgr::Init() {
         continue;
       }
 
-      if (pVeh->m_nVehicleSubClass == VEHICLE_BMX || pVeh->m_nVehicleSubClass == VEHICLE_BOAT || pVeh->m_nVehicleSubClass == VEHICLE_TRAILER) {
+      if (pVeh->m_nVehicleSubClass == VEHICLE_BMX || pVeh->m_nVehicleSubClass == VEHICLE_TRAILER) {
         continue;
       }
 
@@ -241,7 +242,7 @@ void ModelInfoMgr::Init() {
         continue;
       }
 
-      pVeh->UpdateRwFrame();
+      CarUtil::SyncRwFrame(pVeh);
 
       if (pVeh->m_pTrailer && !pVeh->m_pTrailer->GetIsOnScreen()) {
         pVeh->m_pTrailer->UpdateRwFrame();

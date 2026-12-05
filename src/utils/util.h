@@ -23,9 +23,6 @@ public:
   static inline bool IsLightDamaged(CVehicle *pVeh, eLights light) { return CarUtil::IsLightDamaged(pVeh, light); }
   static inline bool IsPanelDamaged(CVehicle *pVeh, ePanels panel) { return CarUtil::IsPanelDamaged(pVeh, panel); }
   static inline bool IsFrameDamaged(CVehicle *pVeh, RwFrame *frame) { return CarUtil::IsFrameDamaged(pVeh, frame); }
-  static inline CVector UpdateRelativeToBoundingBox(CVehicle *pVeh, eDummyPos dummyPos, CVector center, CVector up, CVector right) {
-    return CarUtil::UpdateRelativeToBoundingBox(pVeh, dummyPos, center, up, right);
-  }
 
   static inline float NormalizeAngle(float angle) { return MathUtil::NormalizeAngle(angle); }
   static inline double RadToDeg(double rad) { return MathUtil::RadToDeg(rad); }
