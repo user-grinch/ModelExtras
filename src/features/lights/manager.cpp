@@ -460,7 +460,8 @@ void LightManager::ProcessPointLights(CVehicle *pVeh) {
         return;
     }
 
-    if (MathUtil::DistanceSquared(pVeh->GetPosition(), TheCamera.GetPosition()) > (75.0f * 75.0f)) {
+    const float maxDist = gbProperShadersDetected ? 350.0f : 75.0f;
+    if (MathUtil::DistanceSquared(pVeh->GetPosition(), TheCamera.GetPosition()) > (maxDist * maxDist)) {
         return;
     }
 
