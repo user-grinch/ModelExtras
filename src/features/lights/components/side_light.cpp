@@ -39,25 +39,25 @@ bool SideLightComponent::TryRegisterDummy(CVehicle* pVeh, RwFrame* pFrame, const
 void SideLightComponent::Render(CVehicle* pControlVeh, CVehicle* pTowedVeh, VehLightData& data) {
     if (!CarUtil::AreLightsOn(pControlVeh)) return;
     auto damage = LightDamageState::Get(pControlVeh);
-    LightManager::RenderLight(pControlVeh, data, eMaterialType::SideLightLeft, true, "indicator", 1.85f, false, damage.isMiddleLeftOk);
-    LightManager::RenderLight(pControlVeh, data, eMaterialType::SideLightRight, true, "indicator", 1.85f, false, damage.isMiddleRightOk);
+    LightManager::RenderLights(pControlVeh, pTowedVeh, data, eMaterialType::SideLightLeft, true, "indicator", 1.85f, false, damage.isMiddleLeftOk);
+    LightManager::RenderLights(pControlVeh, pTowedVeh, data, eMaterialType::SideLightRight, true, "indicator", 1.85f, false, damage.isMiddleRightOk);
 }
 
-void SideLightComponent::ProcessPointLights(CVehicle* pVeh, VehLightData& data) {
-    bool isHeadlightsOn = CarUtil::AreLightsOn(pVeh);
+void SideLightComponent::ProcessPointLights(CVehicle* pControlVeh, VehLightData& controlData, CVehicle* pTargetVeh, VehLightData& targetData) {
+    bool isHeadlightsOn = CarUtil::AreLightsOn(pControlVeh);
 
     if (isHeadlightsOn) {
         for (eMaterialType type : {eMaterialType::SideLightLeft, eMaterialType::SideLightRight}) {
-            if (!LightManager::IsDummyAvailable(data, type) || !data.bLightStates[type]) continue;
+            if (!LightManager::IsDummyAvailable(targetData, type) || !targetData.bLightStates[type]) continue;
 
             bool isLeft = (type == eMaterialType::SideLightLeft);
             ePanels wingEnum = isLeft ? ePanels::WING_FRONT_LEFT : ePanels::WING_FRONT_RIGHT;
             ePanels rearWingEnum = isLeft ? ePanels::WING_REAR_LEFT : ePanels::WING_REAR_RIGHT;
-            if (Util::IsPanelDamaged(pVeh, wingEnum) || Util::IsPanelDamaged(pVeh, rearWingEnum)) {
+            if (Util::IsPanelDamaged(pTargetVeh, wingEnum) || Util::IsPanelDamaged(pTargetVeh, rearWingEnum)) {
                 continue;
             }
 
-            for (auto& e : data.dummies[type]) {
+            for (auto& e : targetData.dummies[type]) {
                 e->Update();
                 const bool isSpotlight = (e->GetRef().corona.lightingType != eLightingMode::NonDirectional);
                 RenderUtil::RegisterPointLight(&e->Get(), e->Get().corona.color, 1.5f, isSpotlight);

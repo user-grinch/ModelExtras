@@ -161,6 +161,10 @@ VehicleDummy::VehicleDummy(const DummyConfig& config)
             data.shadow.render = false;
             LOG_VERBOSE("Model {} has issue with node `{}`: invalid shadow size", data.pVeh->m_nModelIndex, name);
         }
+        if (!data.shadow.render)
+        {
+            data.pointlight.enabled = false;
+        }
     }
 
     if (jsonData.contains("lights"))

@@ -358,6 +358,15 @@ static bool IsTrailerCompatibleLight(eMaterialType type) {
         case eMaterialType::BrakeLightRight:
         case eMaterialType::ReverseLightLeft:
         case eMaterialType::ReverseLightRight:
+        case eMaterialType::FogLightLeft:
+        case eMaterialType::FogLightRight:
+        case eMaterialType::SideLightLeft:
+        case eMaterialType::SideLightRight:
+        case eMaterialType::AllDayLight:
+        case eMaterialType::DayLight:
+        case eMaterialType::NightLight:
+        case eMaterialType::IndicatorLightLeftFront:
+        case eMaterialType::IndicatorLightRightFront:
         case eMaterialType::IndicatorLightLeftRear:
         case eMaterialType::IndicatorLightRightRear:
         case eMaterialType::IndicatorLightLeftMiddle:
@@ -381,6 +390,18 @@ void LightManager::RenderLights(CVehicle* pControlVeh, CVehicle* pTowedVeh, VehL
         auto towedDamage = LightDamageState::Get(pTowedVeh);
         bool isTowedOk = true;
         switch (type) {
+            case eMaterialType::FogLightLeft:
+                isTowedOk = towedDamage.isHeadlightLeftOk;
+                break;
+            case eMaterialType::FogLightRight:
+                isTowedOk = towedDamage.isHeadlightRightOk;
+                break;
+            case eMaterialType::IndicatorLightLeftFront:
+                isTowedOk = towedDamage.isFrontLeftOk;
+                break;
+            case eMaterialType::IndicatorLightRightFront:
+                isTowedOk = towedDamage.isFrontRightOk;
+                break;
             case eMaterialType::TailLightLeft:
             case eMaterialType::BrakeLightLeft:
             case eMaterialType::ReverseLightLeft:
@@ -397,9 +418,11 @@ void LightManager::RenderLights(CVehicle* pControlVeh, CVehicle* pTowedVeh, VehL
             case eMaterialType::NABrakeLightRight:
                 isTowedOk = towedDamage.isRearRightOk;
                 break;
+            case eMaterialType::SideLightLeft:
             case eMaterialType::IndicatorLightLeftMiddle:
                 isTowedOk = towedDamage.isMiddleLeftOk;
                 break;
+            case eMaterialType::SideLightRight:
             case eMaterialType::IndicatorLightRightMiddle:
                 isTowedOk = towedDamage.isMiddleRightOk;
                 break;
@@ -434,6 +457,15 @@ bool LightManager::IsMaterialAvailable(CVehicle* pVeh, std::initializer_list<eMa
     return false;
 }
 
+CVehicle* LightManager::GetAttachedTrailer(CVehicle* pVeh) {
+    if (!pVeh || !pVeh->m_pTrailer || pVeh->m_pTrailer == pVeh) return nullptr;
+    CVehicle* pTrailer = pVeh->m_pTrailer;
+    if (pTrailer->m_nVehicleSubClass == VEHICLE_TRAILER || CModelInfo::IsTrailerModel(pTrailer->m_nModelIndex)) {
+        return pTrailer;
+    }
+    return nullptr;
+}
+
 bool LightManager::IsIndicatorOn(CVehicle* pVeh) {
     if (!pVeh || pVeh->m_fHealth <= 0.0f || !BlinkerState::Get().bIndicatorsDelay) {
         return false;
@@ -446,14 +478,20 @@ bool LightManager::IsIndicatorOn(CVehicle* pVeh) {
     if (data.nIndicatorState == eIndicatorState::Off) {
         return false;
     }
+    auto hasIndLights = [](CVehicle* target, VehLightData& targetData) {
+        return IsMaterialAvailable(target, INDICATOR_LIGHTS_TYPE) ||
+               IsDummyAvailable(targetData, INDICATOR_LIGHTS_TYPE) ||
+               IsMaterialAvailable(target, {eMaterialType::STTLightLeft, eMaterialType::STTLightRight, eMaterialType::NABrakeLightLeft, eMaterialType::NABrakeLightRight}) ||
+               IsDummyAvailable(targetData, {eMaterialType::STTLightLeft, eMaterialType::STTLightRight, eMaterialType::NABrakeLightLeft, eMaterialType::NABrakeLightRight});
+    };
+    CVehicle* pTrailer = GetAttachedTrailer(pVeh);
     return data.bUsingGlobalIndicators ||
-           IsMaterialAvailable(pVeh, INDICATOR_LIGHTS_TYPE) ||
-           IsDummyAvailable(data, INDICATOR_LIGHTS_TYPE) ||
-           IsMaterialAvailable(pVeh, {eMaterialType::STTLightLeft, eMaterialType::STTLightRight});
+           hasIndLights(pVeh, data) ||
+           (pTrailer && hasIndLights(pTrailer, m_VehData.Get(pTrailer)));
 }
 
 void LightManager::ProcessPointLights(CVehicle *pVeh) {
-    if (!LightsConfig::Get().gbLightPointLights || !ModelInfoMgr::IsReady(pVeh) || pVeh->m_fHealth <= 0.0f || pVeh->m_nVehicleSubClass == VEHICLE_BMX || pVeh->m_nVehicleSubClass == VEHICLE_TRAILER) {
+    if (!LightsConfig::Get().gbLightPointLights || !ModelInfoMgr::IsReady(pVeh) || pVeh->m_fHealth <= 0.0f || pVeh->m_nVehicleSubClass == VEHICLE_BMX || pVeh->m_nVehicleSubClass == VEHICLE_TRAILER || CModelInfo::IsTrailerModel(pVeh->m_nModelIndex)) {
         return;
     }
 
@@ -475,7 +513,15 @@ void LightManager::ProcessPointLights(CVehicle *pVeh) {
     CarUtil::SyncRwFrame(pVeh);
 
     for (const auto& comp : m_Components) {
-        comp->ProcessPointLights(pVeh, data);
+        comp->ProcessPointLights(pVeh, data, pVeh, data);
+    }
+
+    if (CVehicle* pTrailer = GetAttachedTrailer(pVeh); pTrailer && pTrailer->m_pRwClump && ModelInfoMgr::IsReady(pTrailer) && pTrailer->m_fHealth > 0.0f) {
+        CarUtil::SyncRwFrame(pTrailer);
+        VehLightData& trailerData = m_VehData.Get(pTrailer);
+        for (const auto& comp : m_Components) {
+            comp->ProcessPointLights(pVeh, data, pTrailer, trailerData);
+        }
     }
 }
 

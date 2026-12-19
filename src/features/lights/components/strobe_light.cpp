@@ -35,9 +35,10 @@ void StrobeLightComponent::Render(CVehicle* pControlVeh, CVehicle* pTowedVeh, Ve
     LightManager::RenderLight(pControlVeh, data, eMaterialType::StrobeLight, true);
 }
 
-void StrobeLightComponent::ProcessPointLights(CVehicle* pVeh, VehLightData& data) {
-    if (LightManager::IsDummyAvailable(data, eMaterialType::StrobeLight) && data.bLightStates[eMaterialType::StrobeLight]) {
-        for (auto& dummy : data.dummies[eMaterialType::StrobeLight]) {
+void StrobeLightComponent::ProcessPointLights(CVehicle* pControlVeh, VehLightData& controlData, CVehicle* pTargetVeh, VehLightData& targetData) {
+    if (pControlVeh != pTargetVeh) return;
+    if (LightManager::IsDummyAvailable(targetData, eMaterialType::StrobeLight) && targetData.bLightStates[eMaterialType::StrobeLight]) {
+        for (auto& dummy : targetData.dummies[eMaterialType::StrobeLight]) {
             dummy->Update();
             const auto& c = dummy->GetRef();
             if (c.strobe.enabled) {

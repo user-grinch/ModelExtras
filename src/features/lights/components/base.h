@@ -12,5 +12,5 @@ public:
     virtual bool TryRegisterDummy(CVehicle* pVeh, RwFrame* pFrame, const std::string_view name, VehLightData& data) { return false; }
     virtual void Process(CVehicle* pVeh, VehLightData& data) {}
     virtual void Render(CVehicle* pControlVeh, CVehicle* pTowedVeh, VehLightData& data) {}
-    virtual void ProcessPointLights(CVehicle* pVeh, VehLightData& data) {}
+    virtual void ProcessPointLights(CVehicle* pControlVeh, VehLightData& controlData, CVehicle* pTargetVeh, VehLightData& targetData) {}
 };

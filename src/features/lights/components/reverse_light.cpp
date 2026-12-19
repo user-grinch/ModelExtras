@@ -53,23 +53,23 @@ void ReverseLightComponent::Render(CVehicle* pControlVeh, CVehicle* pTowedVeh, V
     }
 }
 
-void ReverseLightComponent::ProcessPointLights(CVehicle* pVeh, VehLightData& data) {
-    bool isReversing = (pVeh->m_nCurrentGear == 0) && (Util::GetVehicleSpeed(pVeh) >= 0.001f || pVeh->m_fBreakPedal > 0.05f) && (pVeh->m_pDriver != nullptr) && (pVeh->m_nVehicleSubClass == VEHICLE_AUTOMOBILE || pVeh->m_nVehicleSubClass == VEHICLE_MTRUCK || pVeh->m_nVehicleSubClass == VEHICLE_QUAD);
+void ReverseLightComponent::ProcessPointLights(CVehicle* pControlVeh, VehLightData& controlData, CVehicle* pTargetVeh, VehLightData& targetData) {
+    bool isReversing = (pControlVeh->m_nCurrentGear == 0) && (Util::GetVehicleSpeed(pControlVeh) >= 0.001f || pControlVeh->m_fBreakPedal > 0.05f) && (pControlVeh->m_pDriver != nullptr) && (pControlVeh->m_nVehicleSubClass == VEHICLE_AUTOMOBILE || pControlVeh->m_nVehicleSubClass == VEHICLE_MTRUCK || pControlVeh->m_nVehicleSubClass == VEHICLE_QUAD);
 
     if (isReversing) {
         for (eMaterialType type : {eMaterialType::ReverseLightLeft, eMaterialType::ReverseLightRight}) {
-            if (!LightManager::IsDummyAvailable(data, type) || !data.bLightStates[type]) {
+            if (!LightManager::IsDummyAvailable(targetData, type) || !targetData.bLightStates[type]) {
                 continue;
             }
 
             bool isLeft = (type == eMaterialType::ReverseLightLeft);
             eLights lightEnum = isLeft ? eLights::LIGHT_REAR_LEFT : eLights::LIGHT_REAR_RIGHT;
             ePanels wingEnum = isLeft ? ePanels::WING_REAR_LEFT : ePanels::WING_REAR_RIGHT;
-            if (Util::IsLightDamaged(pVeh, lightEnum) || Util::IsPanelDamaged(pVeh, wingEnum)) {
+            if (Util::IsLightDamaged(pTargetVeh, lightEnum) || Util::IsPanelDamaged(pTargetVeh, wingEnum)) {
                 continue;
             }
 
-            for (auto& e : data.dummies[type]) {
+            for (auto& e : targetData.dummies[type]) {
                 e->Update();
                 const bool isSpotlight = (e->GetRef().corona.lightingType != eLightingMode::NonDirectional);
                 RenderUtil::RegisterPointLight(&e->Get(), e->Get().corona.color, 3.2f, isSpotlight);

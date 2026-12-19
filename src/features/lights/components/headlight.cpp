@@ -261,51 +261,51 @@ void HeadlightComponent::Render(CVehicle* pControlVeh, CVehicle* pTowedVeh, VehL
     }
 }
 
-void HeadlightComponent::ProcessPointLights(CVehicle* pVeh, VehLightData& data) {
-    if (!CanVehicleHaveHeadlights(pVeh)) return;
-    bool isAlarmActive = pVeh->m_nAlarmState != 0 && pVeh->m_nAlarmState != 0xFFFF;
-    bool isAlarmLightOn = isAlarmActive && ((pVeh->m_nAlarmState & 0x100) != 0);
+void HeadlightComponent::ProcessPointLights(CVehicle* pControlVeh, VehLightData& controlData, CVehicle* pTargetVeh, VehLightData& targetData) {
+    if (pControlVeh != pTargetVeh || !CanVehicleHaveHeadlights(pTargetVeh)) return;
+    bool isAlarmActive = pControlVeh->m_nAlarmState != 0 && pControlVeh->m_nAlarmState != 0xFFFF;
+    bool isAlarmLightOn = isAlarmActive && ((pControlVeh->m_nAlarmState & 0x100) != 0);
 
-    bool isHeadlightsOn = (CarUtil::AreLightsOn(pVeh) || isAlarmLightOn);
+    bool isHeadlightsOn = (CarUtil::AreLightsOn(pControlVeh) || isAlarmLightOn);
     if (isAlarmActive && !isAlarmLightOn) {
         isHeadlightsOn = false;
     }
 
-    if (isHeadlightsOn && AreHeadlightsOpen(pVeh, data)) {
-        float rangeMul = data.bLongLightsOn ? 2.0f : 1.0f;
+    if (isHeadlightsOn && AreHeadlightsOpen(pControlVeh, controlData)) {
+        float rangeMul = controlData.bLongLightsOn ? 2.0f : 1.0f;
 
         for (eMaterialType type : {eMaterialType::HeadLightLeft, eMaterialType::HeadLightRight}) {
-            if (!LightManager::IsDummyAvailable(data, type) || !data.bLightStates[type]) {
+            if (!LightManager::IsDummyAvailable(targetData, type) || !targetData.bLightStates[type]) {
                 continue;
             }
 
             bool isLeft = (type == eMaterialType::HeadLightLeft);
             eLights lightEnum = isLeft ? eLights::LIGHT_FRONT_LEFT : eLights::LIGHT_FRONT_RIGHT;
             ePanels wingEnum = isLeft ? ePanels::WING_FRONT_LEFT : ePanels::WING_FRONT_RIGHT;
-            if (Util::IsLightDamaged(pVeh, lightEnum) || Util::IsPanelDamaged(pVeh, wingEnum)) {
+            if (Util::IsLightDamaged(pTargetVeh, lightEnum) || Util::IsPanelDamaged(pTargetVeh, wingEnum)) {
                 continue;
             }
 
-            for (auto& e : data.dummies[type]) {
+            for (auto& e : targetData.dummies[type]) {
                 e->Update();
                 RenderUtil::RegisterHeadlightPointLight(&e->Get(), rangeMul);
             }
         }
 
-        if (data.bLongLightsOn) {
+        if (controlData.bLongLightsOn) {
             for (eMaterialType type : {eMaterialType::HighBeamLeft, eMaterialType::HighBeamRight}) {
-                if (!LightManager::IsDummyAvailable(data, type) || !data.bLightStates[type]) {
+                if (!LightManager::IsDummyAvailable(targetData, type) || !targetData.bLightStates[type]) {
                     continue;
                 }
 
                 bool isLeft = (type == eMaterialType::HighBeamLeft);
                 eLights lightEnum = isLeft ? eLights::LIGHT_FRONT_LEFT : eLights::LIGHT_FRONT_RIGHT;
                 ePanels wingEnum = isLeft ? ePanels::WING_FRONT_LEFT : ePanels::WING_FRONT_RIGHT;
-                if (Util::IsLightDamaged(pVeh, lightEnum) || Util::IsPanelDamaged(pVeh, wingEnum)) {
+                if (Util::IsLightDamaged(pTargetVeh, lightEnum) || Util::IsPanelDamaged(pTargetVeh, wingEnum)) {
                     continue;
                 }
 
-                for (auto& e : data.dummies[type]) {
+                for (auto& e : targetData.dummies[type]) {
                     e->Update();
                     RenderUtil::RegisterHeadlightPointLight(&e->Get(), rangeMul);
                 }
