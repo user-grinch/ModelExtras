@@ -37,7 +37,8 @@ bool DRLLightComponent::TryRegisterDummy(CVehicle* pVeh, RwFrame* pFrame, const 
     DummyConfig c = LightManager::CreateBaseConfig(pVeh, pFrame);
     c.lightType = type;
     c.dummyPos = eDummyPos::Front;
-    c.shadow.size = 1.85f;
+    c.shadow.render = false;
+    c.shadow.size = 1.0f;
     c.shadow.color = {240, 240, 240, static_cast<unsigned char>(LightsConfig::Get().gGlobalShadowIntensity)};
     data.dummies[type].push_back(VehicleDummy(c));
     return true;

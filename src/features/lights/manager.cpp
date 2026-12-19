@@ -438,7 +438,8 @@ bool LightManager::IsIndicatorOn(CVehicle* pVeh) {
     if (!pVeh || pVeh->m_fHealth <= 0.0f || !BlinkerState::Get().bIndicatorsDelay) {
         return false;
     }
-    if ((pVeh->m_nVehicleSubClass != VEHICLE_AUTOMOBILE && pVeh->m_nVehicleSubClass != VEHICLE_MTRUCK) || CModelInfo::IsBikeModel(pVeh->m_nModelIndex)) {
+    if (pVeh->m_nVehicleSubClass != VEHICLE_AUTOMOBILE && pVeh->m_nVehicleSubClass != VEHICLE_MTRUCK &&
+        pVeh->m_nVehicleSubClass != VEHICLE_BIKE && pVeh->m_nVehicleSubClass != VEHICLE_QUAD) {
         return false;
     }
     VehLightData& data = m_VehData.Get(pVeh);

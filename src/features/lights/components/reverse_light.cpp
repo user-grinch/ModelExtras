@@ -26,7 +26,8 @@ bool ReverseLightComponent::TryRegisterDummy(CVehicle* pVeh, RwFrame* pFrame, co
         DummyConfig c = LightManager::CreateBaseConfig(pVeh, pFrame);
         c.dummyPos = eDummyPos::Rear;
         c.lightType = isLeft ? eMaterialType::ReverseLightLeft : eMaterialType::ReverseLightRight;
-        c.corona.color = c.shadow.color = {255, 245, 225, static_cast<unsigned char>(LightsConfig::Get().gGlobalCoronaIntensity)};
+        c.corona.color = {255, 245, 225, static_cast<unsigned char>(LightsConfig::Get().gGlobalCoronaIntensity)};
+        c.shadow.color = {255, 245, 225, static_cast<unsigned char>(LightsConfig::Get().gGlobalShadowIntensity)};
         c.corona.lightingType = eLightingMode::Directional;
         data.dummies[c.lightType].push_back(VehicleDummy(c));
         return true;
@@ -70,7 +71,8 @@ void ReverseLightComponent::ProcessPointLights(CVehicle* pVeh, VehLightData& dat
 
             for (auto& e : data.dummies[type]) {
                 e->Update();
-                RenderUtil::RegisterPointLight(&e->Get(), e->Get().corona.color, 3.2f, true);
+                const bool isSpotlight = (e->GetRef().corona.lightingType != eLightingMode::NonDirectional);
+                RenderUtil::RegisterPointLight(&e->Get(), e->Get().corona.color, 3.2f, isSpotlight);
             }
         }
     }

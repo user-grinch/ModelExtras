@@ -120,27 +120,20 @@ float CarUtil::GetVehicleSpeedRealistic(CVehicle *vehicle)
 }
 
 bool CarUtil::IsLightDamaged(CVehicle *pVeh, eLights light) {
-    if (!pVeh || pVeh->m_nVehicleSubClass != VEHICLE_AUTOMOBILE) {
+    if (!HasAutomobileDamage(pVeh)) {
         return false;
     }
     CAutomobile *pAutoMobile = static_cast<CAutomobile*>(pVeh);
-    if (!pAutoMobile) {
-        return false;
-    }
-
     return pAutoMobile->m_damageManager.GetLightStatus(light);
 }
 
 bool CarUtil::IsDoorDamaged(CVehicle *pVeh, eDoors door) {
-    if (!pVeh || pVeh->m_nVehicleSubClass != VEHICLE_AUTOMOBILE) {
+    if (!HasAutomobileDamage(pVeh)) {
         return false;
     }
     CAutomobile *pAutoMobile = static_cast<CAutomobile*>(pVeh);
-    if (!pAutoMobile) {
-        return false;
-    }
-
-    return pAutoMobile->m_damageManager.GetDoorStatus(door);
+    auto status = static_cast<eDamageState>(pAutoMobile->m_damageManager.GetDoorStatus(door));
+    return status != eDamageState::DAMSTATE_OK && status != eDamageState::DAMSTATE_OPENED;
 }
 
 static constexpr uint32_t GetDoorComponentFlags(eDoors doorID) noexcept {
@@ -286,19 +279,15 @@ void CarUtil::SyncDoorDamageVisibility(CVehicle *pVeh, RwFrame *pFrame, eDoors d
 }
 
 bool CarUtil::IsPanelDamaged(CVehicle *pVeh, ePanels panel) {
-    if (!pVeh || pVeh->m_nVehicleSubClass != VEHICLE_AUTOMOBILE) {
+    if (!HasAutomobileDamage(pVeh)) {
         return false;
     }
     CAutomobile *pAutoMobile = static_cast<CAutomobile*>(pVeh);
-    if (!pAutoMobile) {
-        return false;
-    }
-
     return pAutoMobile->m_damageManager.GetPanelStatus(panel);
 }
 
 bool CarUtil::IsFrameDamaged(CVehicle *pVeh, RwFrame *frame) {
-    if (!pVeh || !frame || pVeh->m_nVehicleSubClass != VEHICLE_AUTOMOBILE) {
+    if (!frame || !HasAutomobileDamage(pVeh)) {
         return false;
     }
 
@@ -356,7 +345,7 @@ bool CarUtil::IsFrameDamaged(CVehicle *pVeh, RwFrame *frame) {
 }
 
 bool CarUtil::IsDummyDamaged(CVehicle *pVeh, const DummyConfig &c) {
-    if (!pVeh || pVeh->m_nVehicleSubClass != VEHICLE_AUTOMOBILE) {
+    if (!HasAutomobileDamage(pVeh)) {
         return false;
     }
     if (c.damagePanel != -1) {

@@ -44,6 +44,42 @@ static inline void RotateMatrix180Z(CMatrix &mat)
     mat.up.y = -mat.up.y;
 }
 
+static inline bool GetCanonicalLightAngle(eMaterialType type, float *pOutAngle = nullptr)
+{
+    float angle = 0.0f;
+    switch (type)
+    {
+    case eMaterialType::HeadLightLeft:
+    case eMaterialType::HeadLightRight:
+    case eMaterialType::HighBeamLeft:
+    case eMaterialType::HighBeamRight:
+        angle = 0.0f;
+        break;
+    case eMaterialType::TailLightLeft:
+    case eMaterialType::TailLightRight:
+    case eMaterialType::BrakeLightLeft:
+    case eMaterialType::BrakeLightRight:
+    case eMaterialType::ReverseLightLeft:
+    case eMaterialType::ReverseLightRight:
+    case eMaterialType::STTLightLeft:
+    case eMaterialType::STTLightRight:
+    case eMaterialType::NABrakeLightLeft:
+    case eMaterialType::NABrakeLightRight:
+        angle = 180.0f;
+        break;
+    case eMaterialType::SideLightLeft:
+        angle = 90.0f;
+        break;
+    case eMaterialType::SideLightRight:
+        angle = 270.0f;
+        break;
+    default:
+        return false;
+    }
+    if (pOutAngle) *pOutAngle = angle;
+    return true;
+}
+
 // In RenderWare frame conventions, mat.up represents the dummy's forward direction.
 // Compare against the vehicle's up axis instead of world Z: a chassis pitched up a
 // ramp rotates every forward dummy towards the world sky, which used to make plain
@@ -176,7 +212,7 @@ float RenderUtil::GetLightShadowDistance()
 void RenderUtil::RegisterCorona(CEntity *pEntity, int coronaID, CVector pos, CRGBA col, float size, float coronaDistMul, eCoronaType coronaType, float nearClip)
 {
     EnsureConfigLoaded();
-    if (!gbLightCoronas || coronaType < 0 || coronaType >= CORONATYPE_NONE)
+    if (!gbLightCoronas || size <= 0.0f || coronaType < 0 || coronaType >= CORONATYPE_NONE)
     {
         return;
     }
@@ -395,15 +431,20 @@ void RenderUtil::RegisterPointLight(const DummyConfig *pConfig, CRGBA col, float
         {
             localDir.y = -std::abs(localDir.y);
         }
+        else if (!GetCanonicalLightAngle(pConfig->lightType) && pConfig->corona.lightingType == eLightingMode::Inversed)
+        {
+            localDir.x = -localDir.x;
+            localDir.y = -localDir.y;
+        }
 
-        // Keep unrotated IVF/AVS side dummies pointing outward without overriding custom angles
-        if ((pConfig->lightType == eMaterialType::SideLightLeft || pConfig->lightType == eMaterialType::IndicatorLightLeftMiddle) &&
+        // Keep unrotated SideLight dummies pointing outward without overriding custom angles or mid indicators
+        if (pConfig->lightType == eMaterialType::SideLightLeft &&
             std::abs(localDir.x) < 0.3f && localDir.y > 0.7f)
         {
             localDir.x = -1.0f;
             localDir.y = 0.0f;
         }
-        else if ((pConfig->lightType == eMaterialType::SideLightRight || pConfig->lightType == eMaterialType::IndicatorLightRightMiddle) &&
+        else if (pConfig->lightType == eMaterialType::SideLightRight &&
                  std::abs(localDir.x) < 0.3f && localDir.y > 0.7f)
         {
             localDir.x = 1.0f;
@@ -480,7 +521,7 @@ void RenderUtil::RegisterPointLight(const DummyConfig *pConfig, CRGBA col, float
 
 void RenderUtil::RegisterCoronaDirectional(const DummyConfig *pConfig, float angle, float radius, float szMul, bool inversed, float coronaDistMul)
 {
-    if (!pConfig || !pConfig->pVeh || !pConfig->frame || radius <= 0.0f)
+    if (!pConfig || !pConfig->pVeh || !pConfig->frame || radius <= 0.0f || pConfig->corona.size <= 0.0f || szMul <= 0.0f)
     {
         return;
     }
@@ -494,26 +535,9 @@ void RenderUtil::RegisterCoronaDirectional(const DummyConfig *pConfig, float ang
     const CMatrix &basis = GetVehicleBasisMatrix(pConfig->pVeh);
 
     float targetAngle = angle;
-    bool hasCanonicalAngle = true;
-    const eMaterialType lt = pConfig->lightType;
-    if (lt == eMaterialType::HeadLightLeft || lt == eMaterialType::HeadLightRight
-        || lt == eMaterialType::HighBeamLeft || lt == eMaterialType::HighBeamRight
-        || lt == eMaterialType::FogLightLeft || lt == eMaterialType::FogLightRight)
-        targetAngle = 0.0f;
-    else if (lt == eMaterialType::TailLightLeft || lt == eMaterialType::TailLightRight
-          || lt == eMaterialType::BrakeLightLeft || lt == eMaterialType::BrakeLightRight
-          || lt == eMaterialType::ReverseLightLeft || lt == eMaterialType::ReverseLightRight
-          || lt == eMaterialType::STTLightLeft || lt == eMaterialType::STTLightRight
-          || lt == eMaterialType::NABrakeLightLeft || lt == eMaterialType::NABrakeLightRight)
-        targetAngle = 180.0f;
-    else if (lt == eMaterialType::SideLightLeft)
-        targetAngle = 90.0f;
-    else if (lt == eMaterialType::SideLightRight)
-        targetAngle = 270.0f;
-    else
-        hasCanonicalAngle = false;
+    bool hasCanonicalAngle = GetCanonicalLightAngle(pConfig->lightType, &targetAngle);
 
-    if (inversed)
+    if (!hasCanonicalAngle && inversed)
     {
         targetAngle += 180.0f;
     }
@@ -624,17 +648,24 @@ void RenderUtil::RegisterShadowDirectional(const DummyConfig *pConfig, const std
     {
         RotateMatrix180Z(mat);
     }
+    else if (!GetCanonicalLightAngle(pConfig->lightType) && !IsRearLightType(pConfig->lightType) && pConfig->corona.lightingType == eLightingMode::Inversed)
+    {
+        RotateMatrix180Z(mat);
+    }
 
     // Calculate world position (accounting for motorcycle lean when applicable)
     CVector worldPos = GetDummyWorldPosition(pConfig);
 
-    // 3D light direction vectors directly from dummy matrix (retaining full 3D roll, pitch, and yaw)
-    CVector lightDir = mat.up;
+    // Reflect both basis vectors across vehMat.right so mirrored angled dummies keep an orthogonal quad.
+    auto reflectRight = [&](CVector v) {
+        return v - vehMat.right * (2.0f * CVector::Dot(v, vehMat.right));
+    };
+    CVector lightDir = pConfig->mirroredX ? reflectRight(mat.up) : mat.up;
     if (lightDir.Magnitude2D() < 0.1f)
     {
         return; // light aimed straight up/down leaves no usable ground quad
     }
-    CVector rightDir = pConfig->mirroredX ? -mat.right : mat.right;
+    CVector rightDir = pConfig->mirroredX ? reflectRight(mat.right) : mat.right;
 
     // Scale shadow size/thickness with inertia factor so it expands/contracts naturally
     float currentShdwSz = shdwSz * (0.35f + 0.65f * std::clamp(alphaMul, 0.0f, 1.0f));

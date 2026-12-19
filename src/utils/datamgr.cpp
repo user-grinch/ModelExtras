@@ -401,7 +401,11 @@ void DataMgr::LoadModLoaderData()
                 std::string line;
                 while (std::getline(peekFile, line))
                 {
-                    if (line.empty() || line[0] == '#') continue;
+                    const size_t first = line.find_first_not_of(" \t\r\n");
+                    if (first == std::string::npos) continue;
+                    const size_t last = line.find_last_not_of(" \t\r\n");
+                    line = line.substr(first, last - first + 1);
+                    if (line.empty() || line[0] == '#' || line[0] == ';') continue;
                     std::istringstream iss(line);
                     iss >> model;
                     break;
@@ -458,8 +462,17 @@ void DataMgr::LoadModLoaderData()
             return a.path.string() < b.path.string();
         });
 
+        int currentPriority = INT_MIN;
+        nlohmann::json samePriorityAux = nlohmann::json::object();
+
         for (const auto &cand : candidates)
         {
+            if (cand.modPriority != currentPriority)
+            {
+                currentPriority = cand.modPriority;
+                samePriorityAux = nlohmann::json::object();
+            }
+
             std::string content = ReadFileContent(cand.path);
             if (content.empty()) continue;
 
@@ -483,6 +496,16 @@ void DataMgr::LoadModLoaderData()
                         }
                     }
                     data[model] = std::move(jsonData);
+                    if (data[model].is_object())
+                    {
+                        for (const auto &[k, v] : samePriorityAux.items())
+                        {
+                            if (!data[model].contains(k))
+                            {
+                                data[model][k] = v;
+                            }
+                        }
+                    }
                     modelPath[model] = cand.path.string();
                     LOG_VERBOSE("[Data] Loaded modloader JSONC (priority {}) for model {} from '{}'", cand.modPriority, model, cand.path.string());
                 }
@@ -502,6 +525,7 @@ void DataMgr::LoadModLoaderData()
                         {
                             data[model] = std::move(converted);
                         }
+                        samePriorityAux["sirens"] = data[model]["sirens"];
                         modelPath[model] = cand.path.string();
                         LOG_VERBOSE("[Data] Loaded modloader AVS JSON (priority {}) for model {} from '{}'", cand.modPriority, model, cand.path.string());
                     }
@@ -523,6 +547,7 @@ void DataMgr::LoadModLoaderData()
                         {
                             data[model] = std::move(converted);
                         }
+                        samePriorityAux["sirens"] = data[model]["sirens"];
                         modelPath[model] = cand.path.string();
                         LOG_VERBOSE("[Data] Loaded modloader EML (priority {}) for model {} from '{}'", cand.modPriority, model, cand.path.string());
                     }
@@ -544,6 +569,7 @@ void DataMgr::LoadModLoaderData()
                         {
                             data[model] = std::move(converted);
                         }
+                        samePriorityAux["carcols"] = data[model]["carcols"];
                         modelPath[model] = cand.path.string();
                         LOG_VERBOSE("[Data] Loaded modloader IVFC (priority {}) for model {} from '{}'", cand.modPriority, model, cand.path.string());
                     }

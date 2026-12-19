@@ -214,6 +214,7 @@ public:
     unsigned int nLastTickFrame = 0;
     uint32_t m_nSirenStream = 0;
     int m_nActiveSirenSoundState = -1;
+    std::string m_ActiveSirenSoundPath;
     int SoundMode = 0;
     bool m_bPlayingCustomSiren = false;
 
@@ -283,6 +284,8 @@ public:
         auto &data = m_VehData.Get(pVeh);
         return data.m_bPlayingCustomSiren;
     }
+
+    static bool IsSirenMaterialTransparent(CVehicle *pVeh, int matIdx);
 private:
     static inline bool m_bEnabled = false;
     static inline std::map<int, VehicleSirenData *> modelData;

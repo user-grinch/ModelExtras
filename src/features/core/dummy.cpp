@@ -5,6 +5,7 @@
 #include "utils/datamgr.h"
 #include "enums/dummypos.h"
 #include <cstdint>
+#include <cmath>
 #include <CWorld.h>
 #include <CBike.h>
 #include <CAutomobile.h>
@@ -15,22 +16,52 @@ extern float gfGlobalCoronaSize;
 extern int gGlobalCoronaIntensity;
 extern int gGlobalShadowIntensity;
 
+static int ReadHexNibble(char c)
+{
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    return -1;
+}
+
 int ReadHex(char a, char b)
 {
-    a = (a <= '9') ? a - '0' : (a & 0x7) + 9;
-    b = (b <= '9') ? b - '0' : (b & 0x7) + 9;
+    int hi = ReadHexNibble(a);
+    int lo = ReadHexNibble(b);
+    return (hi >= 0 && lo >= 0) ? ((hi << 4) + lo) : 0;
+}
 
-    return (a << 4) + b;
+// Compute dummy yaw (deg, 0=+Y front, 90=-X left, 180=-Y rear, 270=+X right) from frame up vector.
+static float ComputeFrameYawDeg(const CMatrix &ltm, const CMatrix &basis, bool mirroredX)
+{
+    float localX = CVector::Dot(ltm.up, basis.right);
+    float localY = CVector::Dot(ltm.up, basis.up);
+    if (mirroredX)
+    {
+        localX = -localX;
+    }
+    if (localX * localX + localY * localY < 1e-6f)
+    {
+        return 0.0f;
+    }
+    return Util::NormalizeAngle(static_cast<float>(Util::RadToDeg(std::atan2(-localX, localY))));
 }
 
 VehicleDummy::VehicleDummy(const DummyConfig& config)
 {
     defaults = config;
     data = config;
-    float angleVal = 0.0f;
 
-    // Calculate the angle based on the frame's orientation
-    data.rotation.angle = static_cast<float>(Util::RadToDeg(CGeneral::GetATanOfXY(data.frame->modelling.right.x, data.frame->modelling.right.y)));
+    // Seed angle from modelling.up (live parent transforms are applied every frame in Update()).
+    float initX = data.frame->modelling.up.x;
+    float initY = data.frame->modelling.up.y;
+    if (data.mirroredX)
+    {
+        initX = -initX;
+    }
+    data.rotation.angle = (initX * initX + initY * initY >= 1e-6f)
+        ? Util::NormalizeAngle(static_cast<float>(Util::RadToDeg(std::atan2(-initX, initY))))
+        : 0.0f;
 
     auto &jsonData = DataMgr::Get(data.pVeh->m_nModelIndex);
     std::string_view name = GetSafeFrameNodeName(data.frame);
@@ -74,6 +105,61 @@ VehicleDummy::VehicleDummy(const DummyConfig& config)
             } else if (pName.starts_with("door_rr")) {
                 data.damageDoor = static_cast<int8_t>(eDoors::DOOR_REAR_RIGHT);
             }
+        }
+    }
+
+    // Parse IVF _prm suffix first so hybrid models with a partial JSON "lights" block preserve _prm defaults.
+    if (size_t prmPos = name.find("_prm"); prmPos != std::string::npos)
+    {
+        if (prmPos + 9 < name.size())
+        {
+            data.shadow.color.r = data.corona.color.r = ReadHex(name[prmPos + 4], name[prmPos + 5]);
+            data.shadow.color.g = data.corona.color.g = ReadHex(name[prmPos + 6], name[prmPos + 7]);
+            data.shadow.color.b = data.corona.color.b = ReadHex(name[prmPos + 8], name[prmPos + 9]);
+        }
+        else
+        {
+            LOG_VERBOSE("Model {} has issue with node `{}`: invalid color format", data.pVeh->m_nModelIndex, name);
+        }
+
+        int viewType = (prmPos + 10 < name.size()) ? ReadHexNibble(name[prmPos + 10]) : -1;
+        if (viewType >= 0)
+        {
+            if (viewType == 2)
+                data.corona.lightingType = eLightingMode::NonDirectional;
+            else if (viewType == 1)
+                data.corona.lightingType = eLightingMode::Inversed;
+            else
+                data.corona.lightingType = eLightingMode::Directional;
+        }
+        else
+        {
+            data.corona.lightingType = eLightingMode::NonDirectional;
+            LOG_VERBOSE("Model {} has issue with node `{}`: invalid light type", data.pVeh->m_nModelIndex, name);
+        }
+
+        int coronaVal = (prmPos + 11 < name.size()) ? ReadHexNibble(name[prmPos + 11]) : -1;
+        if (coronaVal >= 0)
+        {
+            data.corona.size = static_cast<float>(coronaVal) / 10.0f;
+        }
+        else
+        {
+            data.corona.size = 0.0f;
+            LOG_VERBOSE("Model {} has issue with node `{}`: invalid corona size", data.pVeh->m_nModelIndex, name);
+        }
+
+        int shadowVal = (prmPos + 12 < name.size()) ? ReadHexNibble(name[prmPos + 12]) : -1;
+        if (shadowVal >= 0)
+        {
+            data.shadow.size = static_cast<float>(shadowVal) / 7.5f;
+            data.shadow.render = (data.shadow.size > 0.0f);
+        }
+        else
+        {
+            data.shadow.size = 0.0f;
+            data.shadow.render = false;
+            LOG_VERBOSE("Model {} has issue with node `{}`: invalid shadow size", data.pVeh->m_nModelIndex, name);
         }
     }
 
@@ -162,7 +248,10 @@ VehicleDummy::VehicleDummy(const DummyConfig& config)
                 {
                     data.corona.size = coronaSec["size"].get<float>();
                 }
-                data.corona.lightingType = GetLightingMode(coronaSec.value("type", "directional"));
+                if (coronaSec.contains("type") && coronaSec["type"].is_string())
+                {
+                    data.corona.lightingType = GetLightingMode(coronaSec["type"].get<std::string>());
+                }
                 if (coronaSec.contains("texture") && coronaSec["texture"].is_string())
                 {
                     data.corona.textureType = RenderUtil::ParseCoronaType(coronaSec["texture"].get<std::string>());
@@ -265,69 +354,6 @@ VehicleDummy::VehicleDummy(const DummyConfig& config)
             }
         }
     }
-    else
-    {
-        // Legacy support for ImVehFt vehicles
-        size_t prmPos = name.find("_prm");
-        if (prmPos != std::string::npos)
-        {
-            if (prmPos + 9 < name.size())
-            {
-                data.shadow.color.r = data.corona.color.r = ReadHex(name[prmPos + 4], name[prmPos + 5]);
-                data.shadow.color.g = data.corona.color.g = ReadHex(name[prmPos + 6], name[prmPos + 7]);
-                data.shadow.color.b = data.corona.color.b = ReadHex(name[prmPos + 8], name[prmPos + 9]);
-            }
-            else
-            {
-                LOG_VERBOSE("Model {} has issue with node `{}`: invalid color format", data.pVeh->m_nModelIndex, name);
-            }
-
-            if (prmPos + 10 < name.size())
-            {
-                int type = name[prmPos + 10] - '0';
-                if (type == 2)
-                    data.corona.lightingType = eLightingMode::NonDirectional;
-                else if (type == 1)
-                    data.corona.lightingType = eLightingMode::Inversed;
-                else
-                    data.corona.lightingType = eLightingMode::Directional;
-            }
-            else
-            {
-                data.corona.lightingType = eLightingMode::NonDirectional;
-                LOG_VERBOSE("Model {} has issue with node `{}`: invalid light type", data.pVeh->m_nModelIndex, name);
-            }
-
-            if (prmPos + 11 < name.size())
-            {
-                data.corona.size = static_cast<float>(name[prmPos + 11] - '0') / 10.0f;
-                if (data.corona.size < 0.0f)
-                {
-                    data.corona.size = 0.0f;
-                }
-            }
-            else
-            {
-                data.corona.size = 0.0f;
-                LOG_VERBOSE("Model {} has issue with node `{}`: invalid corona size", data.pVeh->m_nModelIndex, name);
-            }
-
-            if (prmPos + 12 < name.size())
-            {
-                float shadowValue = static_cast<float>(name[prmPos + 12] - '0') / 7.5f;
-                data.shadow.size = std::max(shadowValue, 0.0f);
-
-                if (data.shadow.size > 0.0f) {
-                    data.shadow.render = true;
-                }
-            }
-            else
-            {
-                data.shadow.size = 0.0f;
-                LOG_VERBOSE("Model {} has issue with node `{}`: invalid shadow size", data.pVeh->m_nModelIndex, name);
-            }
-        }
-    }
 }
 
 void VehicleDummy::RefreshConfig()
@@ -383,6 +409,14 @@ void VehicleDummy::Update() {
         pBike->m_bLeanMatrixCalculated = wasCalculated;
     }
     const CMatrix &basis = *pBasis;
+
+    // Recompute yaw from live ltm so rotated/animated parents apply, skipping active rotators
+    // whose frame->modelling temporarily holds the sweep angle until the next render pass.
+    if (data.rotation.currentAngle == 0.0f)
+    {
+        const CMatrix &ltmMat = *reinterpret_cast<const CMatrix *>(&data.frame->ltm);
+        data.rotation.angle = ComputeFrameYawDeg(ltmMat, basis, data.mirroredX);
+    }
 
     CVector offset = data.frame->ltm.pos - basis.pos;
 

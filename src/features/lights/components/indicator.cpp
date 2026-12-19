@@ -52,7 +52,8 @@ bool IndicatorComponent::TryRegisterDummy(CVehicle* pVeh, RwFrame* pFrame, const
     }
 
     DummyConfig c = LightManager::CreateBaseConfig(pVeh, pFrame);
-    c.corona.color = c.shadow.color = {255, 145, 0, static_cast<unsigned char>(LightsConfig::Get().gGlobalCoronaIntensity)};
+    c.corona.color = {255, 145, 0, static_cast<unsigned char>(LightsConfig::Get().gGlobalCoronaIntensity)};
+    c.shadow.color = {255, 145, 0, static_cast<unsigned char>(LightsConfig::Get().gGlobalShadowIntensity)};
     c.corona.lightingType = eLightingMode::Directional;
 
     switch (pos) {
@@ -262,24 +263,29 @@ void IndicatorComponent::ProcessPointLights(CVehicle* pVeh, VehLightData& data) 
                 if (isDamaged || !LightManager::IsDummyAvailable(data, type) || !data.bLightStates[type]) return;
                 for (auto& e : data.dummies[type]) {
                     e->Update();
-                    RenderUtil::RegisterPointLight(&e->Get(), e->Get().corona.color, indRadius, true);
+                    const bool isSpotlight = (e->GetRef().corona.lightingType != eLightingMode::NonDirectional);
+                    RenderUtil::RegisterPointLight(&e->Get(), e->Get().corona.color, indRadius, isSpotlight);
                 }
             };
 
             if (data.nIndicatorState == eIndicatorState::BothOn || data.nIndicatorState == eIndicatorState::LeftOn) {
                 bool isLeftFrontDamaged = !pVeh->bSirenOrAlarm && (Util::IsLightDamaged(pVeh, eLights::LIGHT_FRONT_LEFT) || Util::IsPanelDamaged(pVeh, ePanels::WING_FRONT_LEFT));
+                bool isLeftRearDamaged = Util::IsLightDamaged(pVeh, eLights::LIGHT_REAR_LEFT) || Util::IsPanelDamaged(pVeh, ePanels::WING_REAR_LEFT);
                 renderIndPointLight(eMaterialType::IndicatorLightLeftFront, isLeftFrontDamaged);
-                renderIndPointLight(eMaterialType::IndicatorLightLeftRear, Util::IsLightDamaged(pVeh, eLights::LIGHT_REAR_LEFT) || Util::IsPanelDamaged(pVeh, ePanels::WING_REAR_LEFT));
+                renderIndPointLight(eMaterialType::IndicatorLightLeftRear, isLeftRearDamaged);
                 renderIndPointLight(eMaterialType::IndicatorLightLeftMiddle, Util::IsPanelDamaged(pVeh, ePanels::WING_FRONT_LEFT));
-                renderIndPointLight(eMaterialType::NABrakeLightLeft, Util::IsLightDamaged(pVeh, eLights::LIGHT_REAR_LEFT) || Util::IsPanelDamaged(pVeh, ePanels::WING_REAR_LEFT));
+                renderIndPointLight(eMaterialType::NABrakeLightLeft, isLeftRearDamaged);
+                renderIndPointLight(eMaterialType::STTLightLeft, isLeftRearDamaged);
             }
 
             if (data.nIndicatorState == eIndicatorState::BothOn || data.nIndicatorState == eIndicatorState::RightOn) {
                 bool isRightFrontDamaged = !pVeh->bSirenOrAlarm && (Util::IsLightDamaged(pVeh, eLights::LIGHT_FRONT_RIGHT) || Util::IsPanelDamaged(pVeh, ePanels::WING_FRONT_RIGHT));
+                bool isRightRearDamaged = Util::IsLightDamaged(pVeh, eLights::LIGHT_REAR_RIGHT) || Util::IsPanelDamaged(pVeh, ePanels::WING_REAR_RIGHT);
                 renderIndPointLight(eMaterialType::IndicatorLightRightFront, isRightFrontDamaged);
-                renderIndPointLight(eMaterialType::IndicatorLightRightRear, Util::IsLightDamaged(pVeh, eLights::LIGHT_REAR_RIGHT) || Util::IsPanelDamaged(pVeh, ePanels::WING_REAR_RIGHT));
+                renderIndPointLight(eMaterialType::IndicatorLightRightRear, isRightRearDamaged);
                 renderIndPointLight(eMaterialType::IndicatorLightRightMiddle, Util::IsPanelDamaged(pVeh, ePanels::WING_FRONT_RIGHT));
-                renderIndPointLight(eMaterialType::NABrakeLightRight, Util::IsLightDamaged(pVeh, eLights::LIGHT_REAR_RIGHT) || Util::IsPanelDamaged(pVeh, ePanels::WING_REAR_RIGHT));
+                renderIndPointLight(eMaterialType::NABrakeLightRight, isRightRearDamaged);
+                renderIndPointLight(eMaterialType::STTLightRight, isRightRearDamaged);
             }
         }
         else if (data.bUsingGlobalIndicators && !LightManager::IsMaterialAvailable(pVeh, INDICATOR_LIGHTS_TYPE)) {

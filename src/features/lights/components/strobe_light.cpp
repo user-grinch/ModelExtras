@@ -1,12 +1,12 @@
-int GetStrobeIndex(CVehicle *pVeh, RpMaterial *pMat) {
-    return pMat->color.blue;
-}
-
 #include "pch.h"
 #include "strobe_light.h"
 #include "utils/modelinfomgr.h"
 #include "utils/util.h"
 #include "utils/render.h"
+
+int GetStrobeIndex(CVehicle *pVeh, RpMaterial *pMat) {
+    return pMat->color.blue;
+}
 
 void StrobeLightComponent::RegisterMaterials(std::unordered_map<uint32_t, eMaterialType>& matMap) {
     matMap[VEHCOL_STROBELIGHT.ToInt()] = eMaterialType::StrobeLight;
@@ -41,7 +41,8 @@ void StrobeLightComponent::ProcessPointLights(CVehicle* pVeh, VehLightData& data
             dummy->Update();
             const auto& c = dummy->GetRef();
             if (c.strobe.enabled) {
-                RenderUtil::RegisterPointLight(&dummy->Get(), c.corona.color, 6.0f, true);
+                const bool isSpotlight = (c.corona.lightingType != eLightingMode::NonDirectional);
+                RenderUtil::RegisterPointLight(&dummy->Get(), c.corona.color, 6.0f, isSpotlight);
             }
         }
     }

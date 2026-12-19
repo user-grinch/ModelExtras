@@ -10,15 +10,16 @@
 
 int Helper_ImVehFtReadColor(std::string input)
 {
-    if (input.length() == 3)
+    if (input.length() == 3 &&
+        std::all_of(input.begin(), input.end(), [](unsigned char c) { return std::isdigit(c) != 0; }))
     {
-        return std::stoi(input);
+        return std::clamp(std::stoi(input), 0, 255);
     }
 
     std::istringstream stream(input);
     int color = 0;
     stream >> std::hex >> color;
-    return color;
+    return std::clamp(color, 0, 255);
 }
 
 bool Helper_MoveToBackup(const std::string &src)
@@ -119,19 +120,32 @@ const char* GetShadowTypeName(int index) {
     return shadowTypeNames[index];
 }
 
+std::string NormalizeShadowTypeName(std::string_view name)
+{
+    if (name == "pointlight256") return "pointlight";
+    if (name == "taillight256") return "taillight";
+    if (name == "headlight256" || name == "headlight_s") return "headlight_short";
+    if (name == "headlight_long256" || name == "headlight_l") return "headlight_long";
+    return std::string(name);
+}
+
 void Helper_UpdateAVSRecursive(nlohmann::json& j) {
     if (j.is_object()) {
         for (auto& [key, value] : j.items()) {
             if (key == "shadow" && value.is_object()) {
-                if (value.contains("type") && value["type"].is_number()) {
-                    std::string name = GetShadowTypeName(value["type"].get<int>());
-                    value["type"] = name;
-                    if (name != DEFAULT_SIREN_SHADOW)
-                    {
-                        if (value.contains("size") && value["size"].is_number())
+                if (value.contains("type")) {
+                    if (value["type"].is_number()) {
+                        std::string name = GetShadowTypeName(value["type"].get<int>());
+                        value["type"] = name;
+                        if (name != DEFAULT_SIREN_SHADOW)
                         {
-                            value["size"] = value["size"].get<float>() * 2.0f / 3.0f;
+                            if (value.contains("size") && value["size"].is_number())
+                            {
+                                value["size"] = value["size"].get<float>() * 2.0f / 3.0f;
+                            }
                         }
+                    } else if (value["type"].is_string()) {
+                        value["type"] = NormalizeShadowTypeName(value["type"].get<std::string>());
                     }
                 }
             }
@@ -149,9 +163,20 @@ bool Parse_EmlToMemory(std::istream &infile, nlohmann::json &jsonData, int &outM
     std::string line;
     int model = -1;
 
+    auto trimLine = [](std::string &s) {
+        const size_t first = s.find_first_not_of(" \t\r\n");
+        if (first == std::string::npos) {
+            s.clear();
+            return;
+        }
+        const size_t last = s.find_last_not_of(" \t\r\n");
+        s = s.substr(first, last - first + 1);
+    };
+
     while (std::getline(infile, line))
     {
-        if (line.empty() || line[0] == '#')
+        trimLine(line);
+        if (line.empty() || line[0] == '#' || line[0] == ';')
             continue;
         std::istringstream iss(line);
         if (!(iss >> model))
@@ -174,7 +199,8 @@ bool Parse_EmlToMemory(std::istream &infile, nlohmann::json &jsonData, int &outM
 
     while (std::getline(infile, line))
     {
-        if (line.empty() || line[0] == '#')
+        trimLine(line);
+        if (line.empty() || line[0] == '#' || line[0] == ';')
             continue;
 
         std::istringstream iss(line);
@@ -199,8 +225,16 @@ bool Parse_EmlToMemory(std::istream &infile, nlohmann::json &jsonData, int &outM
         alpha = Helper_ImVehFtReadColor(tempColor);
         if (!(iss >> type >> size >> shadow >> flash))
             continue;
-        if (!(iss >> switches >> starting))
+        if (!(iss >> switches))
             continue;
+        if (switches == 0)
+        {
+            starting = 1;
+        }
+        else if (!(iss >> starting))
+        {
+            continue;
+        }
 
         std::vector<uint64_t> pattern;
         uint64_t count = 0;
@@ -227,14 +261,17 @@ bool Parse_EmlToMemory(std::istream &infile, nlohmann::json &jsonData, int &outM
             pattern.clear();
         }
 
+        // IVF flash is fadeSpeed (higher = sharper flash), opposite of ModelExtras inertia ramp.
+        const float inertia = (flash <= 0.0f || flash >= 100.0f) ? 0.0f : std::clamp(10.0f / flash, 0.0f, 1.0f);
+
         auto &state = extras[std::to_string(id)];
         state["size"] = size;
         state["color"] = {{"red", red}, {"green", green}, {"blue", blue}, {"alpha", alpha}};
         state["state"] = starting;
         state["pattern"] = pattern;
-        state["shadow"]["angleoffset"] = type == 1 ? 180.0f : 0.0f;
+        state["shadow"]["angleoffset"] = 0.0f;
         state["shadow"]["size"] = shadow / 1.5f;
-        state["inertia"] = flash / 100.0f;
+        state["inertia"] = inertia;
         state["shadow"]["type"] = (type == 2 || type == 4) ? "pointlight" : "round";
         state["type"] = type == 0 ? "directional" : (type == 1 ? "inversed-directional" : "non-directional");
     }
@@ -249,7 +286,7 @@ bool Parse_AvsJsonToMemory(std::istream &infile, nlohmann::json &jsonData)
     jsonData["metadata"]["minver"] = 20000;
     try
     {
-        jsonData["sirens"] = nlohmann::json::parse(infile);
+        jsonData["sirens"] = nlohmann::json::parse(infile, nullptr, true, true);
         Helper_UpdateAVSRecursive(jsonData);
         return true;
     }
@@ -411,12 +448,12 @@ bool Parse_IvfcToMemory(std::istream &infile, nlohmann::json &jsonData, int &out
             {
                 section = IvfcSection::Colors;
             }
-            else if (section == IvfcSection::None)
+            else if (section == IvfcSection::None || section == IvfcSection::Colors)
             {
                 int count = 0;
                 if (iss >> count)
                 {
-                    section = IvfcSection::Colors;
+                    section = (section == IvfcSection::None) ? IvfcSection::Colors : IvfcSection::Variations;
                 }
             }
             continue;
@@ -452,7 +489,7 @@ bool Parse_IvfcToMemory(std::istream &infile, nlohmann::json &jsonData, int &out
             }
         }
     }
-    return !jsonData["carcols"]["colors"].empty() && !jsonData["carcols"]["variations"].empty();
+    return !jsonData["carcols"]["variations"].empty();
 }
 
 int Convert_EmlToJsonc(const std::string &emlPath)

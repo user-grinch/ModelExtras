@@ -160,14 +160,16 @@ void TailLightComponent::ProcessPointLights(CVehicle* pVeh, VehLightData& data) 
 
             for (auto& e : data.dummies[actualType]) {
                 e->Update();
-                CRGBA baseCol = e->Get().corona.color;
-                CRGBA tailColor = (isBraking && !hasDedicatedBrakeDummy)
-                    ? CRGBA(255, 20, 20, 255)
+                const auto& cfg = e->GetRef();
+                const CRGBA baseCol = cfg.corona.color;
+                const CRGBA tailColor = (isBraking && !hasDedicatedBrakeDummy)
+                    ? baseCol
                     : CRGBA(static_cast<unsigned char>(baseCol.r * tailPointLightMul),
                             static_cast<unsigned char>(baseCol.g * tailPointLightMul),
                             static_cast<unsigned char>(baseCol.b * tailPointLightMul),
                             baseCol.a);
-                RenderUtil::RegisterPointLight(&e->Get(), tailColor, tailRadius, true);
+                const bool isSpotlight = (cfg.corona.lightingType != eLightingMode::NonDirectional);
+                RenderUtil::RegisterPointLight(&e->Get(), tailColor, tailRadius, isSpotlight);
             }
         };
 
@@ -183,12 +185,19 @@ void TailLightComponent::ProcessPointLights(CVehicle* pVeh, VehLightData& data) 
             renderSingleTailLight(eMaterialType::TailLightLeft, eLights::LIGHT_REAR_LEFT, ePanels::WING_REAR_LEFT, true);
             renderSingleTailLight(eMaterialType::TailLightRight, eLights::LIGHT_REAR_RIGHT, ePanels::WING_REAR_RIGHT, false);
         }
+
+        if (isHeadlightsOn && !isBraking) {
+            renderSingleTailLight(eMaterialType::STTLightLeft, eLights::LIGHT_REAR_LEFT, ePanels::WING_REAR_LEFT, true);
+            renderSingleTailLight(eMaterialType::STTLightRight, eLights::LIGHT_REAR_RIGHT, ePanels::WING_REAR_RIGHT, false);
+        }
     }
 
     // 2. Dedicated Brake Lights
     if (isBraking) {
         for (eMaterialType t : {eMaterialType::BrakeLightLeft, eMaterialType::BrakeLightRight, eMaterialType::STTLightLeft, eMaterialType::STTLightRight, eMaterialType::NABrakeLightLeft, eMaterialType::NABrakeLightRight}) {
             if (!LightManager::IsDummyAvailable(data, t) || !data.bLightStates[t]) continue;
+            if (t == eMaterialType::NABrakeLightLeft && (data.nIndicatorState == eIndicatorState::BothOn || data.nIndicatorState == eIndicatorState::LeftOn)) continue;
+            if (t == eMaterialType::NABrakeLightRight && (data.nIndicatorState == eIndicatorState::BothOn || data.nIndicatorState == eIndicatorState::RightOn)) continue;
             bool isLeft = (t == eMaterialType::BrakeLightLeft || t == eMaterialType::STTLightLeft || t == eMaterialType::NABrakeLightLeft);
             eLights lightEnum = isLeft ? eLights::LIGHT_REAR_LEFT : eLights::LIGHT_REAR_RIGHT;
             ePanels wingEnum = isLeft ? ePanels::WING_REAR_LEFT : ePanels::WING_REAR_RIGHT;
@@ -196,7 +205,8 @@ void TailLightComponent::ProcessPointLights(CVehicle* pVeh, VehLightData& data) 
 
             for (auto& e : data.dummies[t]) {
                 e->Update();
-                RenderUtil::RegisterPointLight(&e->Get(), e->Get().corona.color, isBike ? 1.5f : 3.5f, true);
+                const bool isSpotlight = (e->GetRef().corona.lightingType != eLightingMode::NonDirectional);
+                RenderUtil::RegisterPointLight(&e->Get(), e->Get().corona.color, isBike ? 1.5f : 3.5f, isSpotlight);
             }
         }
     }
