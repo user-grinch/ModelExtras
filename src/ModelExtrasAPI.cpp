@@ -430,45 +430,35 @@ bool ME_IsPlateNightIlluminated(CVehicle *pVeh) {
 // Carcols & Colors API
 bool ME_GetVehicleColors(CVehicle *pVeh, ME_Color *col1, ME_Color *col2, ME_Color *col3, ME_Color *col4) {
   if (!pVeh) return false;
-  auto &data = Carcols::m_VehData.Get(pVeh);
-  if (col1) *col1 = {data.m_Colors.primary.r, data.m_Colors.primary.g, data.m_Colors.primary.b, data.m_Colors.primary.a};
-  if (col2) *col2 = {data.m_Colors.secondary.r, data.m_Colors.secondary.g, data.m_Colors.secondary.b, data.m_Colors.secondary.a};
-  if (col3) *col3 = {data.m_Colors.tert.r, data.m_Colors.tert.g, data.m_Colors.tert.b, data.m_Colors.tert.a};
-  if (col4) *col4 = {data.m_Colors.quart.r, data.m_Colors.quart.g, data.m_Colors.quart.b, data.m_Colors.quart.a};
+  ME_Color *out[4] = {col1, col2, col3, col4};
+  for (int i = 0; i < 4; ++i) {
+    if (out[i]) {
+      const CRGBA c = Carcols::GetSlotColor(pVeh, i);
+      *out[i] = {c.r, c.g, c.b, c.a};
+    }
+  }
   return true;
 }
 
 bool ME_SetVehicleColors(CVehicle *pVeh, ME_Color col1, ME_Color col2, ME_Color col3, ME_Color col4) {
-  if (!pVeh) return false;
-  auto &data = Carcols::m_VehData.Get(pVeh);
-  data.m_Colors.primary = {col1.r, col1.g, col1.b, col1.a};
-  data.m_Colors.secondary = {col2.r, col2.g, col2.b, col2.a};
-  data.m_Colors.tert = {col3.r, col3.g, col3.b, col3.a};
-  data.m_Colors.quart = {col4.r, col4.g, col4.b, col4.a};
-  data.m_bPri = data.m_bSec = data.m_bTer = data.m_bQuat = true;
-  return true;
+  return Carcols::SetVehicleColors(pVeh, {
+    CRGBA(col1.r, col1.g, col1.b, col1.a),
+    CRGBA(col2.r, col2.g, col2.b, col2.a),
+    CRGBA(col3.r, col3.g, col3.b, col3.a),
+    CRGBA(col4.r, col4.g, col4.b, col4.a)
+  });
 }
 
 int ME_GetCarcolVariationCount(int modelIndex) {
-  if (!IsValidModelIndex(modelIndex)) return 0;
-  auto jsonData = DataMgr::Get(modelIndex);
-  if (jsonData.contains("carcols") && jsonData["carcols"].is_array()) {
-    return static_cast<int>(jsonData["carcols"].size());
-  }
-  return 0;
+  return Carcols::GetVariationCount(modelIndex);
 }
 
 int ME_GetCarcolVariation(CVehicle *pVeh) {
-  if (!pVeh) return -1;
-  auto &data = Carcols::m_VehData.Get(pVeh);
-  return data.randId;
+  return Carcols::GetVariation(pVeh);
 }
 
 bool ME_SetCarcolVariation(CVehicle *pVeh, int variationIndex) {
-  if (!pVeh || variationIndex < 0) return false;
-  auto &data = Carcols::m_VehData.Get(pVeh);
-  data.randId = variationIndex;
-  return true;
+  return Carcols::SetVariation(pVeh, variationIndex);
 }
 
 // Exhausts & Nitro API

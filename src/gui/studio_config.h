@@ -279,7 +279,7 @@ inline void Validate(const Json &value, bool referenceOnly = false) {
             CheckShape(variation, templates.at("carcols").at("variations")[0], "carcols/variations");
             for (const auto *key : {"primary","secondary","tertiary","quaternary"}) {
                 int index = variation.value(key, 0);
-                if (index < 0 || static_cast<size_t>(index) >= cols.at("colors").size()) throw std::runtime_error("carcols variation index outside color array");
+                if (index < 0 || (static_cast<size_t>(index) >= cols.at("colors").size() && index > 255)) throw std::runtime_error("carcols variation index outside valid range");
             }
         }
     }
