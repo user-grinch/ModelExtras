@@ -93,12 +93,7 @@ void StudioLive::ApplyModel(int model, const Json &before, const Json &after) {
     if (!CPools::ms_pVehiclePool) return;
     for (auto *vehicle : CPools::ms_pVehiclePool) {
         if (!vehicle || vehicle->m_nModelIndex != model) continue;
-        if (changed("carcols")) {
-            auto &data = Carcols::m_VehData.Get(vehicle);
-            const auto &cols = Section(after, "carcols");
-            if (!cols.contains("variations") || data.randId >= static_cast<int>(cols.at("variations").size())) data.randId = -1;
-            data.m_bPri = data.m_bSec = data.m_bTer = data.m_bQuat = false;
-        }
+        if (changed("carcols")) Carcols::RefreshVehicle(vehicle);
         if (changed("sirens")) {
             auto &data = Sirens::m_VehData.Get(vehicle);
             if (vehicle->m_pRwClump) for (auto *dummy : data.ActiveRotators) if (dummy) dummy->ResetAngle();

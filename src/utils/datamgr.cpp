@@ -165,6 +165,9 @@ void DataMgr::Convert()
         {
             std::string filePath = p.path().string();
             std::string fileExt = p.path().extension().string();
+            std::transform(fileExt.begin(), fileExt.end(), fileExt.begin(), [](unsigned char c) {
+                return static_cast<char>(std::tolower(c));
+            });
             if (fileExt == ".eml")
             {
                 Convert_EmlToJsonc(filePath);
@@ -409,18 +412,7 @@ void DataMgr::LoadModLoaderData()
                 isNumeric = true;
                 std::string content = ReadFileContent(entry.path());
                 std::istringstream peekFile(content);
-                std::string line;
-                while (std::getline(peekFile, line))
-                {
-                    if (line.empty() || line[0] == '#') continue;
-                    if (line.rfind("vehicle_id", 0) == 0)
-                    {
-                        std::istringstream iss(line);
-                        std::string key;
-                        iss >> key >> model;
-                        break;
-                    }
-                }
+                Peek_IvfcModelId(peekFile, model);
             }
 
             auto *modelInfo = GetSafeModelInfo(model);

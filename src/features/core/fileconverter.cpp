@@ -1,6 +1,9 @@
 #include "pch.h"
 #include "defines.h"
 #include "fileconverter.h"
+#include <algorithm>
+#include <cctype>
+#include <charconv>
 #include <sstream>
 
 #define DEFAULT_SIREN_SHADOW "round"
@@ -257,24 +260,114 @@ bool Parse_AvsJsonToMemory(std::istream &infile, nlohmann::json &jsonData)
     }
 }
 
-bool Parse_IvfcToMemory(std::istream &infile, nlohmann::json &jsonData, int &outModel)
+static void CleanIvfcLine(std::string &line, bool &isFirstLine)
 {
-    std::string line;
-    int model = -1;
-    while (std::getline(infile, line))
+    if (isFirstLine)
     {
-        if (line.empty() || line[0] == '#')
-            continue;
-        if (line.rfind("vehicle_id", 0) == 0)
+        isFirstLine = false;
+        if (line.size() >= 3 &&
+            static_cast<unsigned char>(line[0]) == 0xEF &&
+            static_cast<unsigned char>(line[1]) == 0xBB &&
+            static_cast<unsigned char>(line[2]) == 0xBF)
         {
-            std::istringstream iss(line);
-            std::string key;
-            iss >> key >> model;
-            break;
+            line.erase(0, 3);
         }
     }
 
-    if (model <= 0)
+    if (const size_t commentPos = line.find_first_of("#;"); commentPos != std::string::npos)
+    {
+        line.resize(commentPos);
+    }
+    std::replace(line.begin(), line.end(), ',', ' ');
+
+    const size_t first = line.find_first_not_of(" \t\r\n");
+    if (first == std::string::npos)
+    {
+        line.clear();
+        return;
+    }
+    const size_t last = line.find_last_not_of(" \t\r\n");
+    line = line.substr(first, last - first + 1);
+}
+
+static bool TryParsePositiveInt(std::string_view sv, int &out)
+{
+    int value = 0;
+    const auto [ptr, ec] = std::from_chars(sv.data(), sv.data() + sv.size(), value);
+    if (ec == std::errc{} && ptr == sv.data() + sv.size() && value > 0)
+    {
+        out = value;
+        return true;
+    }
+    return false;
+}
+
+static std::string ToLowerAscii(std::string_view sv)
+{
+    std::string out(sv);
+    std::transform(out.begin(), out.end(), out.begin(),
+        [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return out;
+}
+
+static bool IsIvfcSectionKeyword(std::string_view lowerTok) noexcept
+{
+    return lowerTok == "num_colors" || lowerTok == "colors" || lowerTok == "color" ||
+           lowerTok == "num_variations" || lowerTok == "variations" || lowerTok == "variation";
+}
+
+bool Peek_IvfcModelId(std::istream &infile, int &outModel)
+{
+    outModel = -1;
+    std::string line;
+    bool isFirstLine = true;
+    while (std::getline(infile, line))
+    {
+        CleanIvfcLine(line, isFirstLine);
+        if (line.empty())
+        {
+            continue;
+        }
+
+        std::istringstream iss(line);
+        std::string tok1, tok2;
+        iss >> tok1 >> tok2;
+        if (tok1.empty() || IsIvfcSectionKeyword(ToLowerAscii(tok1)))
+        {
+            return false;
+        }
+
+        int model = -1;
+        if (tok2.empty())
+        {
+            if (!TryParsePositiveInt(tok1, model) &&
+                (!CModelInfo::GetModelInfo(tok1.c_str(), &model) || model <= 0))
+            {
+                return false;
+            }
+        }
+        else if (!TryParsePositiveInt(tok2, model) &&
+                 (!CModelInfo::GetModelInfo(tok2.c_str(), &model) || model <= 0))
+        {
+            return false;
+        }
+
+        CBaseModelInfo *mi = GetSafeModelInfo(model);
+        if (!mi || mi->GetModelType() != MODEL_INFO_VEHICLE)
+        {
+            return false;
+        }
+
+        outModel = model;
+        return true;
+    }
+    return false;
+}
+
+bool Parse_IvfcToMemory(std::istream &infile, nlohmann::json &jsonData, int &outModel)
+{
+    int model = -1;
+    if (!Peek_IvfcModelId(infile, model))
     {
         return false;
     }
@@ -283,35 +376,83 @@ bool Parse_IvfcToMemory(std::istream &infile, nlohmann::json &jsonData, int &out
     jsonData["metadata"]["author"] = "Unknown";
     jsonData["metadata"]["desc"] = "Converted from IVF";
     jsonData["metadata"]["minver"] = 20000;
+    jsonData["carcols"]["colors"] = nlohmann::json::array();
+    jsonData["carcols"]["variations"] = nlohmann::json::array();
 
-    bool parsingColors = false, parsingVariations = false;
+    enum class IvfcSection { None, Colors, Variations };
+    IvfcSection section = IvfcSection::None;
+
+    std::string line;
+    bool isFirstLine = false;
     while (std::getline(infile, line))
     {
-        if (line.empty() || line[0] == '#')
-            continue;
-
-        if (line.starts_with("num_colors"))
-            parsingColors = true, parsingVariations = false;
-        else if (line.starts_with("num_variations"))
-            parsingColors = false, parsingVariations = true;
-        else
+        CleanIvfcLine(line, isFirstLine);
+        if (line.empty())
         {
-            std::istringstream iss(line);
-            if (parsingColors)
+            continue;
+        }
+
+        std::istringstream iss(line);
+        std::string firstTok;
+        iss >> firstTok;
+        if (firstTok.empty())
+        {
+            continue;
+        }
+
+        if (std::isalpha(static_cast<unsigned char>(firstTok[0])))
+        {
+            const std::string lowerTok = ToLowerAscii(firstTok);
+            if (lowerTok.find("var") != std::string::npos)
             {
-                int r = 0, g = 0, b = 0;
-                if (iss >> r >> g >> b)
-                    jsonData["carcols"]["colors"].push_back({{"red", r}, {"green", g}, {"blue", b}});
+                section = IvfcSection::Variations;
             }
-            else if (parsingVariations)
+            else if (lowerTok.find("col") != std::string::npos)
             {
-                int a = 0, b = 0, c = 0, d = 0;
-                if (iss >> a >> b >> c >> d)
-                    jsonData["carcols"]["variations"].push_back({{"primary", a}, {"secondary", b}, {"tertiary", c}, {"quaternary", d}});
+                section = IvfcSection::Colors;
+            }
+            else if (section == IvfcSection::None)
+            {
+                int count = 0;
+                if (iss >> count)
+                {
+                    section = IvfcSection::Colors;
+                }
+            }
+            continue;
+        }
+
+        iss.clear();
+        iss.str(line);
+        if (section == IvfcSection::Colors)
+        {
+            int r = 0, g = 0, b = 0;
+            if (iss >> r >> g >> b)
+            {
+                jsonData["carcols"]["colors"].push_back({
+                    {"red", std::clamp(r, 0, 255)},
+                    {"green", std::clamp(g, 0, 255)},
+                    {"blue", std::clamp(b, 0, 255)}
+                });
+            }
+        }
+        else if (section == IvfcSection::Variations)
+        {
+            int a = 0, b = 0, c = 0, d = 0;
+            if (iss >> a >> b)
+            {
+                if (!(iss >> c)) c = 0;
+                if (!(iss >> d)) d = 0;
+                jsonData["carcols"]["variations"].push_back({
+                    {"primary", a},
+                    {"secondary", b},
+                    {"tertiary", c},
+                    {"quaternary", d}
+                });
             }
         }
     }
-    return true;
+    return !jsonData["carcols"]["colors"].empty() && !jsonData["carcols"]["variations"].empty();
 }
 
 int Convert_EmlToJsonc(const std::string &emlPath)
@@ -391,7 +532,7 @@ int Convert_IvfcToJsonc(const std::string &inPath)
     int model = -1;
     if (!Parse_IvfcToMemory(infile, parsedCarcols, model) || model <= 0)
     {
-        LOG(WARNING) << std::format("IVFC2JSONC: Failed to parse model ID from {}", inPath);
+        LOG(WARNING) << std::format("IVFC2JSONC: Failed to parse {}", inPath);
         infile.close();
         return -1;
     }

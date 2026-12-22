@@ -53,33 +53,12 @@ static CRGBA LerpColor(const CRGBA &c1, const CRGBA &c2, float t)
     );
 }
 
-static CRGBA GetVehicleSlotColor(CVehicle *pVeh, int slot)
-{
-    CRGBA *colorTable = *reinterpret_cast<CRGBA **>(0x4C8390);
-    uint8_t idx = 0;
-    if (slot == 0) idx = pVeh->m_nPrimaryColor;
-    else if (slot == 1) idx = pVeh->m_nSecondaryColor;
-    else if (slot == 2) idx = pVeh->m_nTertiaryColor;
-    else if (slot == 3) idx = pVeh->m_nQuaternaryColor;
-
-    CRGBA col = colorTable ? colorTable[idx] : CRGBA(255, 255, 255, 255);
-    col.a = 255;
-
-    auto &cData = Carcols::m_VehData.Get(pVeh);
-    if (slot == 0 && cData.m_bPri) col = cData.m_Colors.primary;
-    else if (slot == 1 && cData.m_bSec) col = cData.m_Colors.secondary;
-    else if (slot == 2 && cData.m_bTer) col = cData.m_Colors.tert;
-    else if (slot == 3 && cData.m_bQuat) col = cData.m_Colors.quart;
-
-    return col;
-}
-
 static VehColorList GetVehicleColors(CVehicle *pVeh)
 {
     VehColorList list;
     for (int i = 0; i < 4; ++i)
     {
-        CRGBA c = GetVehicleSlotColor(pVeh, i);
+        CRGBA c = Carcols::GetSlotColor(pVeh, i);
         bool duplicate = false;
         for (int j = 0; j < list.count; ++j)
         {
@@ -267,19 +246,19 @@ void Neon::Init()
         }
         else if (mode == NeonMode::VehiclePrimary)
         {
-            col = GetVehicleSlotColor(pVeh, 0);
+            col = Carcols::GetSlotColor(pVeh, 0);
         }
         else if (mode == NeonMode::VehicleSecondary)
         {
-            col = GetVehicleSlotColor(pVeh, 1);
+            col = Carcols::GetSlotColor(pVeh, 1);
         }
         else if (mode == NeonMode::VehicleTertiary)
         {
-            col = GetVehicleSlotColor(pVeh, 2);
+            col = Carcols::GetSlotColor(pVeh, 2);
         }
         else if (mode == NeonMode::VehicleQuaternary)
         {
-            col = GetVehicleSlotColor(pVeh, 3);
+            col = Carcols::GetSlotColor(pVeh, 3);
         }
         else if (mode == NeonMode::VehicleAll)
         {

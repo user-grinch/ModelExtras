@@ -58,7 +58,8 @@ void ModelExtras::Init()
 
     Events::initGameEvent.after += []()
     {
-        DataMgr::Init();
+        Carcols::ClearConfigs();
+    DataMgr::Init();
         gbProperShadersDetected = GetModuleHandleA("ProperShaders.asi") != nullptr;
         if (gbProperShadersDetected)
         {
@@ -207,6 +208,7 @@ void ModelExtras::ReloadModels() {
     if (CPools::ms_pVehiclePool) for (auto *vehicle : CPools::ms_pVehiclePool)
         if (vehicle && !previous.contains(vehicle->m_nModelIndex))
             previous.emplace(vehicle->m_nModelIndex, DataMgr::Get(vehicle->m_nModelIndex));
+    Carcols::ClearConfigs();
     DataMgr::Init();
     for (const auto &feature : m_Features) if (feature) feature->ReloadConfig();
     StudioLive::ApplyIni("LIGHTS", "LightCoronaSize");
