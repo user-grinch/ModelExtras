@@ -31,7 +31,18 @@ public:
     static bool IsPanelDamaged(CVehicle *pVeh, ePanels panel);
     static bool IsFrameDamaged(CVehicle *pVeh, RwFrame *frame);
     static bool IsDummyDamaged(CVehicle *pVeh, const DummyConfig &c);
-    static CVector UpdateRelativeToBoundingBox(CVehicle *pVeh, eDummyPos dummyPos, CVector center, CVector up, CVector right);
+
+    // CBoat::PreRender overwrites RpClumpGetFrame->modelling.pos with the propeller's
+    // world position for splash FX without restoring it. Restore modelling from m_matrix
+    // before UpdateRwFrame so stale propeller coords never propagate into ltm.
+    // Never call UpdateRwMatrix on bikes, which store lean in modelling via m_mLeanMatrix.
+    static inline void SyncRwFrame(CVehicle *pVeh) {
+        if (!pVeh) return;
+        if (pVeh->m_nVehicleSubClass == VEHICLE_BOAT) {
+            pVeh->UpdateRwMatrix();
+        }
+        pVeh->UpdateRwFrame();
+    }
 
     static float GetVehiclePitch(CVehicle *pVeh);
     static bool IsVehicleDoingWheelie(CVehicle *pVeh);

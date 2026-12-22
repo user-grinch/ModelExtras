@@ -8,6 +8,7 @@
 #include <CWorld.h>
 #include "defines.h"
 #include "utils/texmgr.h"
+#include "utils/render.h"
 #include "utils/modelinfomgr.h"
 #include "utils/audiomgr.h"
 #include "utils/util.h"
@@ -156,12 +157,21 @@ void SpotLights::OnVehicleRender(CVehicle *pVeh)
 		return;
 
 	data.nLastFrame = CTimer::m_FrameCounter;
-	RwFrameUpdateObjects(data.pFrame);
-	CMatrix &frameLtm = *(CMatrix *)&data.pFrame->ltm;
+	const RwMatrix *pFrameLtm = RwFrameGetLTM(data.pFrame);
+	if (!pFrameLtm)
+		return;
 
-	CVector lightPos = frameLtm.pos;
-	CVector lightDir = frameLtm.up; // Forward vector of spotlight
+	CVector lightPos(pFrameLtm->pos.x, pFrameLtm->pos.y, pFrameLtm->pos.z);
+	CVector lightDir(pFrameLtm->up.x, pFrameLtm->up.y, pFrameLtm->up.z);
 	lightDir.Normalize();
+
+	const CMatrix &vehMat = RenderUtil::GetVehicleBasisMatrix(pVeh);
+	const CVector offset = lightPos - vehMat.pos;
+	const CVector localPos(
+		CVector::Dot(offset, vehMat.right),
+		CVector::Dot(offset, vehMat.up),
+		CVector::Dot(offset, vehMat.at)
+	);
 
 	// 1. Corona at the spotlight lamp position (strictly visible when looking from the front of the lamp)
 	CVector toCam = TheCamera.GetPosition() - lightPos;
@@ -175,7 +185,7 @@ void SpotLights::OnVehicleRender(CVehicle *pVeh)
 			reinterpret_cast<unsigned int>(pVeh) + 49,
 			pVeh,
 			col.r, col.g, col.b, col.a,
-			data.pFrame->modelling.pos,
+			localPos,
 			0.35f,
 			250.0f,
 			CORONATYPE_SHINYSTAR,
@@ -185,7 +195,7 @@ void SpotLights::OnVehicleRender(CVehicle *pVeh)
 			0,
 			0.0f,
 			false,
-			0.45f,
+			0.04f + 0.21f * std::clamp(dot, 0.0f, 1.0f),
 			0,
 			30.0f,
 			false,

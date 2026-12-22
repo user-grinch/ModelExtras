@@ -52,7 +52,8 @@ bool IndicatorComponent::TryRegisterDummy(CVehicle* pVeh, RwFrame* pFrame, const
     }
 
     DummyConfig c = LightManager::CreateBaseConfig(pVeh, pFrame);
-    c.corona.color = c.shadow.color = {255, 145, 0, static_cast<unsigned char>(LightsConfig::Get().gGlobalCoronaIntensity)};
+    c.corona.color = {255, 145, 0, static_cast<unsigned char>(LightsConfig::Get().gGlobalCoronaIntensity)};
+    c.shadow.color = {255, 145, 0, static_cast<unsigned char>(LightsConfig::Get().gGlobalShadowIntensity)};
     c.corona.lightingType = eLightingMode::Directional;
 
     switch (pos) {
@@ -100,18 +101,25 @@ static inline float GetZAngleForPoint(CVector2D const &point) {
 void IndicatorComponent::Process(CVehicle* pVeh, VehLightData& data) {
     static bool bSAMP = SAMP::IsPresent();
 
-    bool hasIndicatorMats = LightManager::IsMaterialAvailable(pVeh, INDICATOR_LIGHTS_TYPE) ||
-                            LightManager::IsMaterialAvailable(pVeh, {eMaterialType::STTLightLeft, eMaterialType::STTLightRight});
-    bool hasIndicatorDummies = LightManager::IsDummyAvailable(data, INDICATOR_LIGHTS_TYPE);
+    auto vehHasDedicatedIndicators = [](CVehicle* pTarget, VehLightData& targetData) {
+        return LightManager::IsMaterialAvailable(pTarget, INDICATOR_LIGHTS_TYPE) ||
+               LightManager::IsDummyAvailable(targetData, INDICATOR_LIGHTS_TYPE) ||
+               LightManager::IsMaterialAvailable(pTarget, {eMaterialType::STTLightLeft, eMaterialType::STTLightRight, eMaterialType::NABrakeLightLeft, eMaterialType::NABrakeLightRight}) ||
+               LightManager::IsDummyAvailable(targetData, {eMaterialType::STTLightLeft, eMaterialType::STTLightRight, eMaterialType::NABrakeLightLeft, eMaterialType::NABrakeLightRight});
+    };
+
+    bool hasOwnIndicators = vehHasDedicatedIndicators(pVeh, data);
 
     data.bUsingGlobalIndicators = LightsConfig::Get().gbGlobalIndicatorLights &&
-                                  !hasIndicatorMats && !hasIndicatorDummies &&
+                                  !hasOwnIndicators &&
                                   (pVeh->m_nVehicleSubClass == VEHICLE_AUTOMOBILE || pVeh->m_nVehicleSubClass == VEHICLE_MTRUCK) &&
                                   !CModelInfo::IsBikeModel(pVeh->m_nModelIndex) &&
                                   pVeh->GetVehicleAppearance() == VEHICLE_APPEARANCE_AUTOMOBILE &&
                                   pVeh->bEngineOn && pVeh->m_fHealth > 0 && !pVeh->bIsDrowning && !pVeh->m_pAttachedTo;
 
-    bool hasIndicators = hasIndicatorMats || hasIndicatorDummies || data.bUsingGlobalIndicators;
+    CVehicle* pTrailer = LightManager::GetAttachedTrailer(pVeh);
+    bool hasTrailerIndicators = pTrailer && vehHasDedicatedIndicators(pTrailer, LightManager::m_VehData.Get(pTrailer));
+    bool hasIndicators = hasOwnIndicators || data.bUsingGlobalIndicators || hasTrailerIndicators;
 
     if (!hasIndicators) {
         data.nIndicatorState = eIndicatorState::Off;
@@ -210,10 +218,6 @@ void IndicatorComponent::Process(CVehicle* pVeh, VehLightData& data) {
 }
 
 void IndicatorComponent::Render(CVehicle* pControlVeh, CVehicle* pTowedVeh, VehLightData& data) {
-    if (!data.bUsingGlobalIndicators && !LightManager::IsMaterialAvailable(pControlVeh, INDICATOR_LIGHTS_TYPE) && !LightManager::IsDummyAvailable(data, INDICATOR_LIGHTS_TYPE)) {
-        return;
-    }
-
     if (!BlinkerState::Get().bIndicatorsDelay || data.nIndicatorState == eIndicatorState::Off) return;
 
     auto damage = LightDamageState::Get(pControlVeh);
@@ -224,24 +228,22 @@ void IndicatorComponent::Render(CVehicle* pControlVeh, CVehicle* pTowedVeh, VehL
     bool isLeftMiddleOk = damage.isMiddleLeftOk;
     bool isRightMiddleOk = damage.isMiddleRightOk;
 
-    if (!data.bUsingGlobalIndicators) {
-        bool isBike = CModelInfo::IsBikeModel(pControlVeh->m_nModelIndex);
-        std::string shdwName = (isBike ? "taillight_bike" : "taillight");
-        float shdwSz = 2.0f;
+    bool isBike = CModelInfo::IsBikeModel(pControlVeh->m_nModelIndex);
+    std::string shdwName = (isBike ? "taillight_bike" : "taillight");
+    float shdwSz = 2.0f;
 
-        if (data.nIndicatorState == eIndicatorState::BothOn || data.nIndicatorState == eIndicatorState::LeftOn) {
-            LightManager::RenderLight(pControlVeh, data, eMaterialType::IndicatorLightLeftFront, true, "indicator", 1.0f, false, isLeftFrontOk);
-            LightManager::RenderLights(pControlVeh, pTowedVeh, data, eMaterialType::IndicatorLightLeftMiddle, true, "indicator", 1.0f, false, isLeftMiddleOk);
-            LightManager::RenderLights(pControlVeh, pTowedVeh, data, eMaterialType::IndicatorLightLeftRear, true, "indicator", 1.0f, false, isLeftRearOk);
-            LightManager::RenderLights(pControlVeh, pTowedVeh, data, eMaterialType::STTLightLeft, true, shdwName, shdwSz, true, isLeftRearOk);
-        }
+    if (data.nIndicatorState == eIndicatorState::BothOn || data.nIndicatorState == eIndicatorState::LeftOn) {
+        LightManager::RenderLights(pControlVeh, pTowedVeh, data, eMaterialType::IndicatorLightLeftFront, true, "indicator", 1.0f, false, isLeftFrontOk);
+        LightManager::RenderLights(pControlVeh, pTowedVeh, data, eMaterialType::IndicatorLightLeftMiddle, true, "indicator", 1.0f, false, isLeftMiddleOk);
+        LightManager::RenderLights(pControlVeh, pTowedVeh, data, eMaterialType::IndicatorLightLeftRear, true, "indicator", 1.0f, false, isLeftRearOk);
+        LightManager::RenderLights(pControlVeh, pTowedVeh, data, eMaterialType::STTLightLeft, true, shdwName, shdwSz, true, isLeftRearOk);
+    }
 
-        if (data.nIndicatorState == eIndicatorState::BothOn || data.nIndicatorState == eIndicatorState::RightOn) {
-            LightManager::RenderLight(pControlVeh, data, eMaterialType::IndicatorLightRightFront, true, "indicator", 1.0f, false, isRightFrontOk);
-            LightManager::RenderLights(pControlVeh, pTowedVeh, data, eMaterialType::IndicatorLightRightMiddle, true, "indicator", 1.0f, false, isRightMiddleOk);
-            LightManager::RenderLights(pControlVeh, pTowedVeh, data, eMaterialType::IndicatorLightRightRear, true, "indicator", 1.0f, false, isRightRearOk);
-            LightManager::RenderLights(pControlVeh, pTowedVeh, data, eMaterialType::STTLightRight, true, shdwName, shdwSz, true, isRightRearOk);
-        }
+    if (data.nIndicatorState == eIndicatorState::BothOn || data.nIndicatorState == eIndicatorState::RightOn) {
+        LightManager::RenderLights(pControlVeh, pTowedVeh, data, eMaterialType::IndicatorLightRightFront, true, "indicator", 1.0f, false, isRightFrontOk);
+        LightManager::RenderLights(pControlVeh, pTowedVeh, data, eMaterialType::IndicatorLightRightMiddle, true, "indicator", 1.0f, false, isRightMiddleOk);
+        LightManager::RenderLights(pControlVeh, pTowedVeh, data, eMaterialType::IndicatorLightRightRear, true, "indicator", 1.0f, false, isRightRearOk);
+        LightManager::RenderLights(pControlVeh, pTowedVeh, data, eMaterialType::STTLightRight, true, shdwName, shdwSz, true, isRightRearOk);
     }
 
     if (data.nIndicatorState == eIndicatorState::BothOn || data.nIndicatorState == eIndicatorState::LeftOn) {
@@ -253,62 +255,71 @@ void IndicatorComponent::Render(CVehicle* pControlVeh, CVehicle* pTowedVeh, VehL
     }
 }
 
-void IndicatorComponent::ProcessPointLights(CVehicle* pVeh, VehLightData& data) {
-    if (data.nIndicatorState != eIndicatorState::Off) {
+void IndicatorComponent::ProcessPointLights(CVehicle* pControlVeh, VehLightData& controlData, CVehicle* pTargetVeh, VehLightData& targetData) {
+    if (controlData.nIndicatorState != eIndicatorState::Off) {
         float indRadius = 1.40f;
 
         if (BlinkerState::Get().bIndicatorsDelay) {
             auto renderIndPointLight = [&](eMaterialType type, bool isDamaged) {
-                if (isDamaged || !LightManager::IsDummyAvailable(data, type) || !data.bLightStates[type]) return;
-                for (auto& e : data.dummies[type]) {
+                if (isDamaged || !LightManager::IsDummyAvailable(targetData, type) || !targetData.bLightStates[type]) return;
+                for (auto& e : targetData.dummies[type]) {
                     e->Update();
-                    RenderUtil::RegisterPointLight(&e->Get(), e->Get().corona.color, indRadius, true);
+                    const bool isSpotlight = (e->GetRef().corona.lightingType != eLightingMode::NonDirectional);
+                    RenderUtil::RegisterPointLight(&e->Get(), e->Get().corona.color, indRadius, isSpotlight);
                 }
             };
 
-            if (data.nIndicatorState == eIndicatorState::BothOn || data.nIndicatorState == eIndicatorState::LeftOn) {
-                bool isLeftFrontDamaged = !pVeh->bSirenOrAlarm && (Util::IsLightDamaged(pVeh, eLights::LIGHT_FRONT_LEFT) || Util::IsPanelDamaged(pVeh, ePanels::WING_FRONT_LEFT));
+            if (controlData.nIndicatorState == eIndicatorState::BothOn || controlData.nIndicatorState == eIndicatorState::LeftOn) {
+                bool isLeftFrontDamaged = !pTargetVeh->bSirenOrAlarm && (Util::IsLightDamaged(pTargetVeh, eLights::LIGHT_FRONT_LEFT) || Util::IsPanelDamaged(pTargetVeh, ePanels::WING_FRONT_LEFT));
+                bool isLeftRearDamaged = Util::IsLightDamaged(pTargetVeh, eLights::LIGHT_REAR_LEFT) || Util::IsPanelDamaged(pTargetVeh, ePanels::WING_REAR_LEFT);
                 renderIndPointLight(eMaterialType::IndicatorLightLeftFront, isLeftFrontDamaged);
-                renderIndPointLight(eMaterialType::IndicatorLightLeftRear, Util::IsLightDamaged(pVeh, eLights::LIGHT_REAR_LEFT) || Util::IsPanelDamaged(pVeh, ePanels::WING_REAR_LEFT));
-                renderIndPointLight(eMaterialType::IndicatorLightLeftMiddle, Util::IsPanelDamaged(pVeh, ePanels::WING_FRONT_LEFT));
-                renderIndPointLight(eMaterialType::NABrakeLightLeft, Util::IsLightDamaged(pVeh, eLights::LIGHT_REAR_LEFT) || Util::IsPanelDamaged(pVeh, ePanels::WING_REAR_LEFT));
+                renderIndPointLight(eMaterialType::IndicatorLightLeftRear, isLeftRearDamaged);
+                renderIndPointLight(eMaterialType::IndicatorLightLeftMiddle, Util::IsPanelDamaged(pTargetVeh, ePanels::WING_FRONT_LEFT));
+                renderIndPointLight(eMaterialType::NABrakeLightLeft, isLeftRearDamaged);
+                renderIndPointLight(eMaterialType::STTLightLeft, isLeftRearDamaged);
             }
 
-            if (data.nIndicatorState == eIndicatorState::BothOn || data.nIndicatorState == eIndicatorState::RightOn) {
-                bool isRightFrontDamaged = !pVeh->bSirenOrAlarm && (Util::IsLightDamaged(pVeh, eLights::LIGHT_FRONT_RIGHT) || Util::IsPanelDamaged(pVeh, ePanels::WING_FRONT_RIGHT));
+            if (controlData.nIndicatorState == eIndicatorState::BothOn || controlData.nIndicatorState == eIndicatorState::RightOn) {
+                bool isRightFrontDamaged = !pTargetVeh->bSirenOrAlarm && (Util::IsLightDamaged(pTargetVeh, eLights::LIGHT_FRONT_RIGHT) || Util::IsPanelDamaged(pTargetVeh, ePanels::WING_FRONT_RIGHT));
+                bool isRightRearDamaged = Util::IsLightDamaged(pTargetVeh, eLights::LIGHT_REAR_RIGHT) || Util::IsPanelDamaged(pTargetVeh, ePanels::WING_REAR_RIGHT);
                 renderIndPointLight(eMaterialType::IndicatorLightRightFront, isRightFrontDamaged);
-                renderIndPointLight(eMaterialType::IndicatorLightRightRear, Util::IsLightDamaged(pVeh, eLights::LIGHT_REAR_RIGHT) || Util::IsPanelDamaged(pVeh, ePanels::WING_REAR_RIGHT));
-                renderIndPointLight(eMaterialType::IndicatorLightRightMiddle, Util::IsPanelDamaged(pVeh, ePanels::WING_FRONT_RIGHT));
-                renderIndPointLight(eMaterialType::NABrakeLightRight, Util::IsLightDamaged(pVeh, eLights::LIGHT_REAR_RIGHT) || Util::IsPanelDamaged(pVeh, ePanels::WING_REAR_RIGHT));
+                renderIndPointLight(eMaterialType::IndicatorLightRightRear, isRightRearDamaged);
+                renderIndPointLight(eMaterialType::IndicatorLightRightMiddle, Util::IsPanelDamaged(pTargetVeh, ePanels::WING_FRONT_RIGHT));
+                renderIndPointLight(eMaterialType::NABrakeLightRight, isRightRearDamaged);
+                renderIndPointLight(eMaterialType::STTLightRight, isRightRearDamaged);
             }
         }
-        else if (data.bUsingGlobalIndicators && !LightManager::IsMaterialAvailable(pVeh, INDICATOR_LIGHTS_TYPE)) {
-            bool isBike = CModelInfo::IsBikeModel(pVeh->m_nModelIndex);
+        else if (controlData.bUsingGlobalIndicators &&
+                 !LightManager::IsMaterialAvailable(pTargetVeh, INDICATOR_LIGHTS_TYPE) &&
+                 !LightManager::IsDummyAvailable(targetData, INDICATOR_LIGHTS_TYPE) &&
+                 !LightManager::IsMaterialAvailable(pTargetVeh, {eMaterialType::NABrakeLightLeft, eMaterialType::NABrakeLightRight, eMaterialType::STTLightLeft, eMaterialType::STTLightRight}) &&
+                 !LightManager::IsDummyAvailable(targetData, {eMaterialType::NABrakeLightLeft, eMaterialType::NABrakeLightRight, eMaterialType::STTLightLeft, eMaterialType::STTLightRight})) {
+            bool isBike = CModelInfo::IsBikeModel(pTargetVeh->m_nModelIndex);
 
             for (bool isLeft : {true, false}) {
-                bool isActive = isLeft ? (data.nIndicatorState == eIndicatorState::LeftOn || data.nIndicatorState == eIndicatorState::BothOn)
-                                       : (data.nIndicatorState == eIndicatorState::RightOn || data.nIndicatorState == eIndicatorState::BothOn);
+                bool isActive = isLeft ? (controlData.nIndicatorState == eIndicatorState::LeftOn || controlData.nIndicatorState == eIndicatorState::BothOn)
+                                       : (controlData.nIndicatorState == eIndicatorState::RightOn || controlData.nIndicatorState == eIndicatorState::BothOn);
                 if (!isActive) continue;
 
                 eLights lightEnum = isLeft ? eLights::LIGHT_REAR_LEFT : eLights::LIGHT_REAR_RIGHT;
                 ePanels wingEnum = isLeft ? ePanels::WING_REAR_LEFT : ePanels::WING_REAR_RIGHT;
-                if (Util::IsLightDamaged(pVeh, lightEnum) || Util::IsPanelDamaged(pVeh, wingEnum)) continue;
+                if (Util::IsLightDamaged(pTargetVeh, lightEnum) || Util::IsPanelDamaged(pTargetVeh, wingEnum)) continue;
 
                 eMaterialType indType = isLeft ? eMaterialType::IndicatorLightLeftRear : eMaterialType::IndicatorLightRightRear;
                 eMaterialType naType = isLeft ? eMaterialType::NABrakeLightLeft : eMaterialType::NABrakeLightRight;
-                if (LightManager::IsDummyAvailable(data, {indType, naType})) continue;
+                if (LightManager::IsDummyAvailable(targetData, {indType, naType})) continue;
 
                 for (eMaterialType t : {isLeft ? eMaterialType::TailLightLeft : eMaterialType::TailLightRight, isLeft ? eMaterialType::BrakeLightLeft : eMaterialType::BrakeLightRight}) {
                     eMaterialType actualType = t;
-                    if (!LightManager::IsDummyAvailable(data, actualType) && isBike) {
-                        if (LightManager::IsDummyAvailable(data, eMaterialType::TailLightRight))
+                    if (!LightManager::IsDummyAvailable(targetData, actualType) && isBike) {
+                        if (LightManager::IsDummyAvailable(targetData, eMaterialType::TailLightRight))
                             actualType = eMaterialType::TailLightRight;
-                        else if (LightManager::IsDummyAvailable(data, eMaterialType::TailLightLeft))
+                        else if (LightManager::IsDummyAvailable(targetData, eMaterialType::TailLightLeft))
                             actualType = eMaterialType::TailLightLeft;
                     }
 
-                    if (LightManager::IsDummyAvailable(data, actualType) && data.bLightStates[actualType]) {
-                        for (auto& e : data.dummies[actualType]) {
+                    if (LightManager::IsDummyAvailable(targetData, actualType) && targetData.bLightStates[actualType]) {
+                        for (auto& e : targetData.dummies[actualType]) {
                             e->Update();
                             RenderUtil::RegisterPointLight(&e->Get(), e->Get().corona.color, indRadius, true);
                         }

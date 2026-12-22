@@ -1,7 +1,11 @@
 #pragma once
 #include <string>
+#include <string_view>
 #include <istream>
 #include <nlohmann/json.hpp>
+
+const char* GetShadowTypeName(int index);
+std::string NormalizeShadowTypeName(std::string_view name);
 
 int Convert_EmlToJsonc(const std::string &emlPath);
 void Convert_JsonToJsonc(const std::string &inPath);

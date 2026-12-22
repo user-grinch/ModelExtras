@@ -179,6 +179,15 @@ bool FrameUtil::IsOkAtomicVisible(RwFrame* frame) {
         return false;
     }
 
+    const char *frameName = GetFrameNodeName(frame);
+    if (frame == frame->root || (frameName && (
+        strcmp(frameName, "chassis") == 0 ||
+        strcmp(frameName, "chassis_dummy") == 0 ||
+        strcmp(frameName, "chassis_vlo") == 0 ||
+        strcmp(frameName, "Root") == 0))) {
+        return true;
+    }
+
     // Check if this component dummy has child damage parts (e.g. bump_front_ok, wing_lf_ok)
     RwFrame *child = frame->child;
     while (child) {

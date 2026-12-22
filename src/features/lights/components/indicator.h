@@ -10,5 +10,5 @@ public:
 
     void Process(CVehicle* pVeh, VehLightData& data) override;
     void Render(CVehicle* pControlVeh, CVehicle* pTowedVeh, VehLightData& data) override;
-    void ProcessPointLights(CVehicle* pVeh, VehLightData& data) override;
+    void ProcessPointLights(CVehicle* pControlVeh, VehLightData& controlData, CVehicle* pTargetVeh, VehLightData& targetData) override;
 };
