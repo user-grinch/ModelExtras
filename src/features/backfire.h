@@ -22,7 +22,6 @@ protected:
 
 public:
     BackFireEffect() : CVehFeature<BackfireVehData>("BackfireEffect", "FEATURES", eFeatureMatrix::BackfireEffect) {}
-    static bool IsDisabledByConflict();
     static void BackFireSingle(CVehicle *pVeh, bool bPlaySound = true, bool bHighIntensity = false);
     static void BackFireMulti(CVehicle *pVeh, bool bPlaySound = true, bool bHighIntensity = false);
 };
